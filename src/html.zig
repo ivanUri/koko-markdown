@@ -8,8 +8,8 @@ fn entity(key: S) ?u21 {
     if (key.len == 0) return null;
     if (key[0] == '#') {
         const hex = key.len > 1 and (key[1] == 'x' or key[1] == 'X');
-        const n = std.fmt.parseInt(u21, key[if (hex) @as(usize, 2) else 1..], if (hex) 16 else 10) catch return null;
-        return if (n == 0 or n > 0x10ffff or (n >= 0xd800 and n <= 0xdfff)) 0xfffd else n;
+        const n = std.fmt.parseInt(u32, key[if (hex) @as(usize, 2) else 1..], if (hex) 16 else 10) catch return null;
+        return if (n == 0 or n > 0x10ffff or (n >= 0xd800 and n <= 0xdfff)) 0xfffd else @intCast(n);
     }
     return null;
 }

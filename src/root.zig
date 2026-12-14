@@ -77,6 +77,8 @@ pub const Renderer = struct {
     quotes: usize = 0,
     lists: usize = 0,
     literal: ?Tag = null,
+    literal_depth: usize = 0,
+    line_digits: bool = false,
     content: std.Io.Writer.Allocating = undefined,
     language: [64]u8 = undefined,
     lang_len: usize = 0,
@@ -91,6 +93,7 @@ pub const Renderer = struct {
     }
     fn line(r: *Renderer, n: usize) void {
         r.pending = @max(n, r.pending);
+        r.line_digits = false;
         r.space = false;
     }
     fn flush(r: *Renderer) !void {
@@ -118,16 +121,15 @@ pub const Renderer = struct {
     pub fn text(r: *Renderer, s: S) !void {
         if (r.suppressed > 0) return;
         if (r.literal != null) return r.content.writer.writeAll(s);
-        var number = false;
         for (s, 0..) |c, i| {
             if (std.ascii.isWhitespace(c)) {
-                number = false;
+                r.line_digits = false;
                 if (r.pending == 0 and r.started and !r.after_marker) r.space = true;
                 continue;
             }
             const bol = !r.started or r.pending > 0;
-            const ordered = number and (c == '.' or c == ')') and (i + 1 == s.len or std.ascii.isWhitespace(s[i + 1]));
-            number = (bol or number) and std.ascii.isDigit(c);
+            const ordered = r.line_digits and (c == '.' or c == ')') and (i + 1 == s.len or std.ascii.isWhitespace(s[i + 1]));
+            r.line_digits = (bol or r.line_digits) and std.ascii.isDigit(c);
             try r.flush();
             if (ordered or (c == '!' and i + 1 < s.len and s[i + 1] == '[') or (c == '~' and (bol or (i + 1 < s.len and s[i + 1] == '~'))) or (bol and c == '=') or std.mem.findScalar(u8, "\\`*_[]<>|", c) != null or (bol and std.mem.findScalar(u8, "#+-", c) != null)) try r.writer.writeByte('\\');
             try r.writer.writeByte(c);
@@ -252,6 +254,7 @@ pub const Renderer = struct {
             },
             .pre, .code => {
                 r.literal = tag;
+                r.literal_depth = r.stack.items.len;
                 r.content = .init(r.allocator);
                 r.lang_len = 0;
             },
@@ -285,7 +288,7 @@ pub const Renderer = struct {
         if (t == .pre) r.line(2);
         try r.flush();
         try r.writer.splatByteAll('`', n);
-        const pad = t == .code and s.len > 0 and (s[0] == '`' or s[s.len - 1] == '`');
+        const pad = t == .code and s.len > 0 and (s[0] == '`' or s[s.len - 1] == '`' or (s[0] == ' ' and s[s.len - 1] == ' ' and std.mem.trim(u8, s, " ").len != 0));
         if (t == .pre) {
             try r.writer.writeAll(r.language[0..r.lang_len]);
             try r.writer.writeByte('\n');
@@ -319,7 +322,7 @@ pub const Renderer = struct {
             return;
         }
         if (r.literal) |t| {
-            if (l.tag == t and r.find(t) == null) {
+            if (r.stack.items.len + 1 == r.literal_depth) {
                 try r.emitCode(t);
                 r.content.deinit();
                 r.literal = null;
@@ -507,4 +510,21 @@ test "generated entity table sorted and searchable" {
         if (i > 0) try std.testing.expect(std.mem.order(u8, entries[i - 1][0], entry[0]) == .lt);
         try std.testing.expectEqualStrings(entry[1], html.named(entry[0]).?);
     }
+}
+
+test "inline code preserves surrounding spaces" {
+    try check("<code> a </code>", "`  a  `", .{});
+}
+test "nested literal closes at original depth" {
+    try check("<code>a<code>b</code>c</code>d", "`abc`d", .{});
+}
+test "ordered text across DOM events" {
+    var w: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer w.deinit();
+    var r: Renderer = .{ .allocator = std.testing.allocator, .writer = &w.writer };
+    defer r.deinit();
+    try r.text("12");
+    try r.text(". item");
+    try r.finish();
+    try std.testing.expectEqualStrings("12\\. item", w.written());
 }
