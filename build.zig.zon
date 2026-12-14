@@ -1,0 +1,12 @@
+.{
+    .name = .koko_markdown,
+    .version = "0.1.0-dev",
+    .fingerprint = 0xb1e647aa0684b9ad, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}
