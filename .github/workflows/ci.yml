@@ -20,6 +20,7 @@ jobs:
       - if: runner.os != 'Windows'
         run: zig fmt --check build.zig src
       - run: zig build test
+      - run: zig build test -Doptimize=ReleaseSafe
       - run: zig build -Doptimize=ReleaseSafe
       - run: zig build test -Doptimize=ReleaseFast
       - run: zig build test -Doptimize=ReleaseSmall
@@ -38,3 +39,11 @@ jobs:
       - run: python tests/stress.py
       - run: python -m pip install markdownify markdown-it-py
       - run: python tests/differential.py
+      - name: ReleaseFast benchmark smoke
+        run: |
+          zig build -Doptimize=ReleaseFast
+          python tools/benchmark.py --runs 3 --mib 1 --json > benchmark.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ matrix.os }}
+          path: benchmark.json
