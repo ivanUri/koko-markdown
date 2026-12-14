@@ -1,7 +1,12 @@
 # koko-markdown
 
-Convert HTML fragments or DOM events to Markdown in Zig 0.17.1. No external
-dependencies. Experimental, with an English CLI and UTF-8 text support.
+Convert bounded HTML fragments or caller-supplied DOM events to Markdown in Zig
+0.17.1. No runtime dependencies, an English CLI, UTF-8 text support, incremental
+streaming, a C ABI and optional AI-oriented content filtering.
+
+This is an experimental fragment converter, not a browser HTML5 tree builder.
+Use an external DOM/parser for CSS visibility, JavaScript, complex recovery or
+security-sensitive URL policy.
 
 ## Try it
 
