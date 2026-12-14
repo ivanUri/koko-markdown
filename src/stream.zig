@@ -30,8 +30,11 @@ pub const Stream = struct {
             if (s.pending.items.len >= s.max_token) return error.TokenTooLarge;
             try s.pending.append(s.renderer.allocator, c);
             // A complete tag is a safe boundary only outside raw-text elements.
-            if (c == '>') try s.drain();
+            if (c == '>' or s.pending.items.len == s.max_token) try s.drain();
         }
+        // Flush ordinary text at feed boundaries while retaining incomplete
+        // tags, entities and raw-text elements for the next chunk.
+        try s.drain();
     }
     fn drain(s: *Stream) !void {
         const p = s.pending.items;
@@ -55,7 +58,10 @@ fn safePrefix(p: []const u8) usize {
     var safe: usize = 0;
     while (i < p.len) {
         if (p[i] != '<') {
-            i += 1;
+            const end = std.mem.findScalarPos(u8, p, i, '<') orelse p.len;
+            safe = safeTextEnd(p, i, end);
+            if (safe != end) break;
+            i = end;
             continue;
         }
         if (i + 1 >= p.len) break;
@@ -104,6 +110,20 @@ fn safePrefix(p: []const u8) usize {
     }
     return safe;
 }
+
+fn safeTextEnd(p: []const u8, start: usize, end: usize) usize {
+    var amp: ?usize = null;
+    var i = start;
+    while (i < end) : (i += 1) {
+        if (p[i] == '&') amp = i;
+        if (p[i] == ';') amp = null;
+    }
+    if (amp) |at| {
+        const tail = p[at + 1 .. end];
+        if (tail.len <= 34 and (tail.len == 0 or (tail[0] == '#' or std.ascii.isAlphabetic(tail[0])))) return at;
+    }
+    return end;
+}
 test "all two chunk boundaries" {
     const a = std.testing.allocator;
     const input = "<p>A &amp; <b>B</b></p><!-- x > y --><script>x < y</script><p>C</p>";
@@ -133,4 +153,19 @@ test "stream emits completed tags before finish" {
     try stream.feed("<p>Hello</p>");
     try std.testing.expectEqualStrings("Hello", out.written());
     try stream.finish();
+}
+
+test "stream flushes large plain text and preserves split entities" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var stream = try Stream.init(std.testing.allocator, &out.writer, .{});
+    defer stream.deinit();
+    stream.max_token = 8;
+    try stream.feed("1234567890");
+    try std.testing.expectEqualStrings("1234567890", out.written());
+    try stream.feed("A &am");
+    try std.testing.expectEqualStrings("1234567890A", out.written());
+    try stream.feed("p; B");
+    try stream.finish();
+    try std.testing.expectEqualStrings("1234567890A & B", out.written());
 }

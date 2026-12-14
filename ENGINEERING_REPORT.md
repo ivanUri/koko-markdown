@@ -64,7 +64,8 @@ options.
 
 HTML5 tree construction/recovery, CSS visibility, JavaScript execution, table
 spans in the normal renderer, and complete CommonMark escaping remain outside
-the core scope.
+the core scope. Incremental streaming now flushes safe text at feed boundaries
+while retaining incomplete tags, entities and raw-text elements.
 
 ## 8. Public API changes
 
