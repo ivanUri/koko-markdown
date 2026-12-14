@@ -30,7 +30,7 @@ pub fn named(key: S) ?S {
     }
     return null;
 }
-fn decode(a: std.mem.Allocator, s: S) !S {
+fn decode(a: std.mem.Allocator, s: S, attribute: bool) !S {
     if (std.mem.findScalar(u8, s, '&') == null) return s;
     var out: std.Io.Writer.Allocating = .init(a);
     errdefer out.deinit();
@@ -52,6 +52,20 @@ fn decode(a: std.mem.Allocator, s: S) !S {
                     i += end + 2;
                     continue;
                 }
+            }
+            // Legacy named references without semicolons (conservative subset).
+            var consumed: usize = 0;
+            for ([_]S{ "quot", "nbsp", "amp", "lt", "gt", "copy", "reg" }) |key| {
+                if (!std.mem.startsWith(u8, tail, key)) continue;
+                const next = i + 1 + key.len;
+                if (attribute and next < s.len and (std.ascii.isAlphanumeric(s[next]) or s[next] == '=')) continue;
+                try out.writer.writeAll(if (eq(key, "nbsp")) " " else named(key).?);
+                consumed = key.len + 1;
+                break;
+            }
+            if (consumed != 0) {
+                i += consumed;
+                continue;
             }
         }
         try out.writer.writeByte(s[i]);
@@ -81,7 +95,7 @@ fn attrs(a: std.mem.Allocator, raw: S) !md.Attributes {
         var end = start;
         while (end < s.len and (if (q) s[end] != s[0] else !std.ascii.isWhitespace(s[end]))) end += 1;
         const recognized = matches(k, &.{ "type", "aria-hidden", "align", "href", "src", "alt", "class", "start", "colspan", "rowspan", "role" });
-        const v = if (recognized) try decode(a, s[start..end]) else "";
+        const v = if (recognized) try decode(a, s[start..end], true) else "";
         if (eq(k, "type")) res.checkbox = eq(v, "checkbox") else if (eq(k, "aria-hidden")) res.aria_hidden = eq(v, "true") else if (eq(k, "align")) res.alignment = if (eq(v, "right")) .right else if (eq(v, "center")) .center else if (eq(v, "left")) .left else .none else if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "role")) res.role = v else if (eq(k, "rowspan")) res.rowspan = std.fmt.parseInt(usize, v, 10) catch 1 else if (eq(k, "colspan")) res.colspan = std.fmt.parseInt(usize, v, 10) catch 1 else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
         s = std.mem.trimStart(u8, s[@min(s.len, end + start)..], ws);
     }
@@ -130,7 +144,7 @@ pub fn parse(r: *md.Renderer, input: S) !void {
         _ = arena.reset(.retain_capacity);
         if (s[0] != '<' or s.len == 1 or (!std.ascii.isAlphabetic(s[1]) and std.mem.findScalar(u8, "/!?", s[1]) == null)) {
             const end = std.mem.findScalarPos(u8, s, 1, '<') orelse s.len;
-            try r.text(try decode(a, s[0..end]));
+            try r.text(try decode(a, s[0..end], false));
             s = s[end..];
             continue;
         }
@@ -140,7 +154,7 @@ pub fn parse(r: *md.Renderer, input: S) !void {
             continue;
         }
         const end = tagEnd(s) orelse {
-            try r.text(try decode(a, s));
+            try r.text(try decode(a, s, false));
             break;
         };
         const closing = s[1] == '/';
@@ -182,7 +196,7 @@ pub fn parse(r: *md.Renderer, input: S) !void {
             }
             if (rcdata or literal) {
                 try r.open(if (literal) "pre" else name, try attrs(a, body[name.len..]));
-                try r.text(if (literal) raw[0..content_end] else try decode(a, raw[0..content_end]));
+                try r.text(if (literal) raw[0..content_end] else try decode(a, raw[0..content_end], false));
                 try r.close();
             }
             continue;

@@ -15,7 +15,9 @@ pub const Options = struct {
     max_depth: usize = 512,
     base_url: ?S = null,
     skip: ?*const fn (S) bool = null,
+    rule: ?*const fn (S, Attributes) Rule = null,
 };
+pub const Rule = enum { default, omit, paragraph, strong, emphasis, code };
 pub const Alignment = enum { none, left, right, center };
 pub const Attributes = struct { rowspan: usize = 1, colspan: usize = 1, role: S = "",  alignment: Alignment = .none, checked: bool = false, checkbox: bool = false, hidden: bool = false, aria_hidden: bool = false, href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
 const Tag = enum {
@@ -184,10 +186,11 @@ pub const Renderer = struct {
         try r.writer.writeByte(')');
     }
     pub fn open(r: *Renderer, name: S, a: Attributes) !void {
-        const tag = Tag.from(name);
+        const rule = if (r.options.rule) |callback| callback(name, a) else .default;
+        const tag: Tag = switch (rule) { .default, .omit => Tag.from(name), .paragraph => .p, .strong => .strong, .emphasis => .em, .code => .code };
         if (r.stack.items.len >= r.options.max_depth) return error.NestingTooDeep;
         try r.stack.append(r.allocator, .{ .tag = tag, .next = a.start, .rowspan = @max(1, @min(a.rowspan, 256)), .colspan = @max(1, @min(a.colspan, 256)) });
-        if (r.suppressed > 0 or a.hidden or tag == .script or tag == .style or tag == .head or tag == .template or tag == .noscript or
+        if (r.suppressed > 0 or rule == .omit or a.hidden or tag == .script or tag == .style or tag == .head or tag == .template or tag == .noscript or
             (r.options.mode == .ai and (a.aria_hidden or tag == .nav or tag == .footer or tag == .aside or std.ascii.eqlIgnoreCase(a.role, "navigation") or std.ascii.eqlIgnoreCase(a.role, "banner") or std.ascii.eqlIgnoreCase(a.role, "contentinfo") or std.ascii.eqlIgnoreCase(a.role, "complementary") or std.ascii.eqlIgnoreCase(a.role, "search"))) or (if (r.options.skip) |skip| skip(name) else false))
         {
             r.suppressed += 1;
@@ -638,3 +641,17 @@ test "rowspan placeholder" {
 test "split punctuation cannot introduce image or strike" {
     try check("a!<span>[b]</span> ~<span>~c</span>", "a\\!\\[b\\] \\~\\~c", .{});
 }
+
+test "legacy references and attribute ambiguity" {
+    try check("<p>&amp &copy &lt</p><a href='/?x=&amp=2'>A</a>", "& © \\<\n\n[A](/?x=&amp=2)", .{});
+}
+test "custom conversion rule" {
+    const Custom = struct {
+        fn rule(name: S, _: Attributes) Rule {
+            return if (std.mem.eql(u8, name, "mark")) .strong else .default;
+        }
+    };
+    try check("<mark>highlight</mark>", "**highlight**", .{ .rule = Custom.rule });
+}
+
+test { _ = @import("fuzz.zig"); }
