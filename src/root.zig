@@ -67,7 +67,7 @@ const Tag = enum {
         return .other;
     }
 };
-const Level = struct { rowspan: usize = 1, cursor: usize = 0, spans: [256]usize = @splat(0), colspan: usize = 1, tag: Tag, next: usize = 1, href: ?[]u8 = null, columns: std.ArrayList(Alignment) = .empty, first: bool = true };
+const Level = struct { rowspan: usize = 1, cursor: usize = 0, spans: ?*[256]u16 = null, colspan: usize = 1, tag: Tag, next: usize = 1, href: ?[]u8 = null, columns: std.ArrayList(Alignment) = .empty, first: bool = true };
 /// One renderer per document. DOM callers supply already decoded text and balanced events.
 pub const Renderer = struct {
     allocator: Allocator,
@@ -92,6 +92,7 @@ pub const Renderer = struct {
         for (r.stack.items) |*l| {
             if (l.href) |h| r.allocator.free(h);
             l.columns.deinit(r.allocator);
+            if (l.spans) |spans| r.allocator.destroy(spans);
         }
         r.stack.deinit(r.allocator);
         if (r.literal != null) r.content.deinit();
@@ -147,7 +148,7 @@ pub const Renderer = struct {
             const ordered = r.line_digits and (c == '.' or c == ')') and (i + 1 == s.len or std.ascii.isWhitespace(s[i + 1]));
             r.line_digits = (bol or r.line_digits) and std.ascii.isDigit(c);
             try r.flush();
-            if (ordered or (c == '!' and i + 1 < s.len and s[i + 1] == '[') or (c == '~' and (bol or (i + 1 < s.len and s[i + 1] == '~'))) or (bol and c == '=') or std.mem.findScalar(u8, "\\`*_[]<>|", c) != null or (bol and std.mem.findScalar(u8, "#+-", c) != null)) try r.writer.writeByte('\\');
+            if (ordered or c == '!' or c == '~' or (bol and c == '=') or std.mem.findScalar(u8, "\\`*_[]<>|", c) != null or (bol and std.mem.findScalar(u8, "#+-", c) != null)) try r.writer.writeByte('\\');
             try r.writer.writeByte(c);
         }
     }
@@ -286,7 +287,12 @@ pub const Renderer = struct {
                 r.content = .init(r.allocator);
                 r.lang_len = 0;
             },
-            .table => r.line(2),
+            .table => {
+                const spans = try r.allocator.create([256]u16);
+                spans.* = @splat(0);
+                r.stack.items[r.stack.items.len - 1].spans = spans;
+                r.line(2);
+            },
             .tr => {
                 if (r.find(.table)) |table| table.cursor = 0;
                 r.line(1);
@@ -296,8 +302,9 @@ pub const Renderer = struct {
                 try r.skipSpans();
                 if (r.find(.table)) |table| {
                     const width = @max(1, @min(a.colspan, 256));
-                    const end = @min(table.spans.len, table.cursor +| width);
-                    for (table.spans[@min(table.cursor, end)..end]) |*span| span.* = @max(1, @min(a.rowspan, 256));
+                    const spans = table.spans.?;
+                    const end = @min(spans.len, table.cursor +| width);
+                    for (spans[@min(table.cursor, end)..end]) |*span| span.* = @intCast(@max(1, @min(a.rowspan, 256)));
                     table.cursor +|= width;
                 }
                 if (r.find(.tr)) |row| {
@@ -317,7 +324,8 @@ pub const Renderer = struct {
     }
     fn skipSpans(r: *Renderer) !void {
         if (r.find(.table)) |table| {
-            while (table.cursor < table.spans.len and table.spans[table.cursor] > 0) {
+            const spans = table.spans orelse return;
+            while (table.cursor < spans.len and spans[table.cursor] > 0) {
                 table.cursor += 1;
                 if (r.find(.tr)) |row| try row.columns.append(r.allocator, .none);
                 try r.put("  |");
@@ -364,6 +372,7 @@ pub const Renderer = struct {
     pub fn close(r: *Renderer) !void {
         var l = r.stack.pop() orelse return error.UnbalancedEvents;
         defer l.columns.deinit(r.allocator);
+        defer if (l.spans) |spans| r.allocator.destroy(spans);
         defer if (l.href) |h| r.allocator.free(h);
         if (r.suppressed > 0) {
             r.suppressed -= 1;
@@ -402,7 +411,7 @@ pub const Renderer = struct {
             },
             .tr => {
                 try r.skipSpans();
-                if (r.find(.table)) |table| for (&table.spans) |*span| { span.* -|= 1; };
+                if (r.find(.table)) |table| for (table.spans.?) |*span| { span.* -|= 1; };
                 if (r.find(.table)) |table| if (table.first) {
                     table.first = false;
                     r.line(1);
@@ -624,4 +633,8 @@ test "allocation failure cleanup" {
 }
 test "rowspan placeholder" {
     try check("<table><tr><td rowspan=2>A</td><td>B</td></tr><tr><td>C</td></tr></table>", "| A | B |\n| --- | --- |\n|  | C |", .{});
+}
+
+test "split punctuation cannot introduce image or strike" {
+    try check("a!<span>[b]</span> ~<span>~c</span>", "a\\!\\[b\\] \\~\\~c", .{});
 }
