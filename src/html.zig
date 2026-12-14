@@ -9,7 +9,10 @@ fn entity(key: S) ?u21 {
     if (key[0] == '#') {
         const hex = key.len > 1 and (key[1] == 'x' or key[1] == 'X');
         const n = std.fmt.parseInt(u32, key[if (hex) @as(usize, 2) else 1..], if (hex) 16 else 10) catch return null;
-        return if (n == 0 or n > 0x10ffff or (n >= 0xd800 and n <= 0xdfff)) 0xfffd else @intCast(n);
+        if (n == 0 or n > 0x10ffff or (n >= 0xd800 and n <= 0xdfff)) return 0xfffd;
+        const legacy = [_]u21{ 0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178 };
+        if (n >= 0x80 and n <= 0x9f) return legacy[n - 0x80];
+        return @intCast(n);
     }
     return null;
 }
@@ -77,7 +80,8 @@ fn attrs(a: std.mem.Allocator, raw: S) !md.Attributes {
         const start: usize = @intFromBool(q);
         var end = start;
         while (end < s.len and (if (q) s[end] != s[0] else !std.ascii.isWhitespace(s[end]))) end += 1;
-        const v = try decode(a, s[start..end]);
+        const recognized = matches(k, &.{ "type", "aria-hidden", "align", "href", "src", "alt", "class", "start" });
+        const v = if (recognized) try decode(a, s[start..end]) else "";
         if (eq(k, "type")) res.checkbox = eq(v, "checkbox") else if (eq(k, "aria-hidden")) res.aria_hidden = eq(v, "true") else if (eq(k, "align")) res.alignment = if (eq(v, "right")) .right else if (eq(v, "center")) .center else if (eq(v, "left")) .left else .none else if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
         s = std.mem.trimStart(u8, s[@min(s.len, end + start)..], ws);
     }
@@ -158,20 +162,35 @@ pub fn parse(r: *md.Renderer, input: S) !void {
             }
             continue;
         }
-        if (eq(name, "script") or eq(name, "style")) {
+        if (matches(name, &.{ "script", "style", "xmp", "iframe", "noembed", "noframes", "textarea", "title" })) {
+            const rcdata = eq(name, "textarea") or eq(name, "title");
+            const literal = eq(name, "xmp");
+            const raw = s;
+            var content_end = raw.len;
             while (s.len != 0) {
-                const p = std.mem.find(u8, s, "</") orelse return;
+                const p = std.mem.find(u8, s, "</") orelse {
+                    s = s[s.len..];
+                    break;
+                };
                 s = s[p + 2 ..];
                 if (s.len > name.len and eq(s[0..name.len], name) and (s[name.len] == '>' or std.ascii.isWhitespace(s[name.len]))) {
-                    const j = std.mem.findScalar(u8, s, '>') orelse return;
+                    content_end = raw.len - s.len - 2;
+                    const j = std.mem.findScalar(u8, s, '>') orelse { s = s[s.len..]; break; };
                     s = s[j + 1 ..];
                     break;
                 }
+            }
+            if (rcdata or literal) {
+                try r.open(if (literal) "pre" else name, try attrs(a, body[name.len..]));
+                try r.text(if (literal) raw[0..content_end] else try decode(a, raw[0..content_end]));
+                try r.close();
             }
             continue;
         }
         if (matches(name, &.{ "p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "pre", "blockquote", "table", "hr" }))
             try implicitEnd(r, &names, &.{"p"}, &.{ "td", "th", "li", "table", "template" });
+        if (eq(name, "dt") or eq(name, "dd")) try implicitEnd(r, &names, &.{ "dt", "dd" }, &.{ "dl", "template" });
+        if (eq(name, "option")) try implicitEnd(r, &names, &.{"option"}, &.{ "select", "datalist", "template" });
         if (eq(name, "li")) try implicitEnd(r, &names, &.{"li"}, &.{ "ol", "ul", "template" });
         if (eq(name, "tr")) try implicitEnd(r, &names, &.{"tr"}, &.{ "table", "template" });
         if (eq(name, "td") or eq(name, "th")) try implicitEnd(r, &names, &.{ "td", "th" }, &.{ "tr", "table", "template" });
@@ -179,4 +198,9 @@ pub fn parse(r: *md.Renderer, input: S) !void {
         try r.open(name, try attrs(a, body[name.len..]));
         if (voidElement(name) or (body[body.len - 1] == '/' and (eq(name, "svg") or eq(name, "math")))) try r.close() else try names.append(r.allocator, name);
     }
+}
+
+test "legacy numeric references" {
+    try std.testing.expectEqual(@as(?u21, 0x20ac), entity("#128"));
+    try std.testing.expectEqual(@as(?u21, 0xfffd), entity("#1114112"));
 }
