@@ -151,7 +151,9 @@ fn implicitEnd(r: *md.Renderer, names: *std.ArrayList(S), tags: []const S, bound
 pub const Parser = struct {
     arena: std.heap.ArenaAllocator,
     names: std.ArrayList(S) = .empty,
-    pub fn init(a: std.mem.Allocator) Parser { return .{ .arena = std.heap.ArenaAllocator.init(a) }; }
+    pub fn init(a: std.mem.Allocator) Parser {
+        return .{ .arena = std.heap.ArenaAllocator.init(a) };
+    }
     pub fn deinit(p: *Parser, a: std.mem.Allocator) void {
         for (p.names.items) |name| a.free(name);
         p.names.deinit(a);
@@ -159,83 +161,86 @@ pub const Parser = struct {
     }
     pub fn consume(p: *Parser, r: *md.Renderer, input: S) !void {
         const a = p.arena.allocator();
-    var s = input;
-    while (s.len > 0) {
-        _ = p.arena.reset(.retain_capacity);
-        if (s[0] != '<' or s.len == 1 or (!std.ascii.isAlphabetic(s[1]) and std.mem.findScalar(u8, "/!?", s[1]) == null)) {
-            const end = std.mem.findScalarPos(u8, s, 1, '<') orelse s.len;
-            try r.text(try decode(a, s[0..end], false));
-            s = s[end..];
-            continue;
-        }
-        if (std.mem.startsWith(u8, s, "<!--")) {
-            const end = std.mem.find(u8, s[4..], "-->") orelse break;
-            s = s[end + 7 ..];
-            continue;
-        }
-        const end = tagEnd(s) orelse {
-            try r.text(try decode(a, s, false));
-            break;
-        };
-        const closing = s[1] == '/';
-        const body = s[if (closing) @as(usize, 2) else 1..end];
-        s = s[end + 1 ..];
-        const name = word(body);
-        if (name.len == 0 or name[0] == '!' or name[0] == '?') continue;
-        if (closing) {
-            var i = p.names.items.len;
-            while (i > 0) {
-                i -= 1;
-                if (eq(p.names.items[i], name)) {
-                    while (p.names.items.len > i) {
-                        r.allocator.free(p.names.pop().?);
-                        try r.close();
+        var s = input;
+        while (s.len > 0) {
+            _ = p.arena.reset(.retain_capacity);
+            if (s[0] != '<' or s.len == 1 or (!std.ascii.isAlphabetic(s[1]) and std.mem.findScalar(u8, "/!?", s[1]) == null)) {
+                const end = std.mem.findScalarPos(u8, s, 1, '<') orelse s.len;
+                try r.text(try decode(a, s[0..end], false));
+                s = s[end..];
+                continue;
+            }
+            if (std.mem.startsWith(u8, s, "<!--")) {
+                const end = std.mem.find(u8, s[4..], "-->") orelse break;
+                s = s[end + 7 ..];
+                continue;
+            }
+            const end = tagEnd(s) orelse {
+                try r.text(try decode(a, s, false));
+                break;
+            };
+            const closing = s[1] == '/';
+            const body = s[if (closing) @as(usize, 2) else 1..end];
+            s = s[end + 1 ..];
+            const name = word(body);
+            if (name.len == 0 or name[0] == '!' or name[0] == '?') continue;
+            if (closing) {
+                var i = p.names.items.len;
+                while (i > 0) {
+                    i -= 1;
+                    if (eq(p.names.items[i], name)) {
+                        while (p.names.items.len > i) {
+                            r.allocator.free(p.names.pop().?);
+                            try r.close();
+                        }
+                        break;
                     }
-                    break;
                 }
+                continue;
             }
-            continue;
-        }
-        if (matches(name, &.{ "script", "style", "xmp", "iframe", "noembed", "noframes", "textarea", "title" })) {
-            const rcdata = eq(name, "textarea") or eq(name, "title");
-            const literal = eq(name, "xmp");
-            const raw = s;
-            var content_end = raw.len;
-            while (s.len != 0) {
-                const p = std.mem.find(u8, s, "</") orelse {
-                    s = s[s.len..];
-                    break;
-                };
-                s = s[p + 2 ..];
-                if (s.len > name.len and eq(s[0..name.len], name) and (s[name.len] == '>' or std.ascii.isWhitespace(s[name.len]))) {
-                    content_end = raw.len - s.len - 2;
-                    const j = std.mem.findScalar(u8, s, '>') orelse { s = s[s.len..]; break; };
-                    s = s[j + 1 ..];
-                    break;
+            if (matches(name, &.{ "script", "style", "xmp", "iframe", "noembed", "noframes", "textarea", "title" })) {
+                const rcdata = eq(name, "textarea") or eq(name, "title");
+                const literal = eq(name, "xmp");
+                const raw = s;
+                var content_end = raw.len;
+                while (s.len != 0) {
+                    const close_pos = std.mem.find(u8, s, "</") orelse {
+                        s = s[s.len..];
+                        break;
+                    };
+                    s = s[close_pos + 2 ..];
+                    if (s.len > name.len and eq(s[0..name.len], name) and (s[name.len] == '>' or std.ascii.isWhitespace(s[name.len]))) {
+                        content_end = raw.len - s.len - 2;
+                        const j = std.mem.findScalar(u8, s, '>') orelse {
+                            s = s[s.len..];
+                            break;
+                        };
+                        s = s[j + 1 ..];
+                        break;
+                    }
                 }
+                if (rcdata or literal) {
+                    try r.open(if (literal) "pre" else name, try attrs(a, body[name.len..]));
+                    try r.text(if (literal) raw[0..content_end] else try decode(a, raw[0..content_end], false));
+                    try r.close();
+                }
+                continue;
             }
-            if (rcdata or literal) {
-                try r.open(if (literal) "pre" else name, try attrs(a, body[name.len..]));
-                try r.text(if (literal) raw[0..content_end] else try decode(a, raw[0..content_end], false));
-                try r.close();
+            if (matches(name, &.{ "p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "pre", "blockquote", "table", "hr" }))
+                try implicitEnd(r, &p.names, &.{"p"}, &.{ "td", "th", "li", "table", "template" });
+            if (eq(name, "dt") or eq(name, "dd")) try implicitEnd(r, &p.names, &.{ "dt", "dd" }, &.{ "dl", "template" });
+            if (eq(name, "option")) try implicitEnd(r, &p.names, &.{"option"}, &.{ "select", "datalist", "template" });
+            if (eq(name, "li")) try implicitEnd(r, &p.names, &.{"li"}, &.{ "ol", "ul", "template" });
+            if (eq(name, "tr")) try implicitEnd(r, &p.names, &.{"tr"}, &.{ "table", "template" });
+            if (eq(name, "td") or eq(name, "th")) try implicitEnd(r, &p.names, &.{ "td", "th" }, &.{ "tr", "table", "template" });
+            if (eq(name, "body")) try implicitEnd(r, &p.names, &.{"head"}, &.{"template"});
+            try r.open(name, try attrs(a, body[name.len..]));
+            if (voidElement(name) or (body[body.len - 1] == '/' and (eq(name, "svg") or eq(name, "math")))) try r.close() else {
+                const owned = try r.allocator.dupe(u8, name);
+                errdefer r.allocator.free(owned);
+                try p.names.append(r.allocator, owned);
             }
-            continue;
         }
-        if (matches(name, &.{ "p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "pre", "blockquote", "table", "hr" }))
-            try implicitEnd(r, &p.names, &.{"p"}, &.{ "td", "th", "li", "table", "template" });
-        if (eq(name, "dt") or eq(name, "dd")) try implicitEnd(r, &p.names, &.{ "dt", "dd" }, &.{ "dl", "template" });
-        if (eq(name, "option")) try implicitEnd(r, &p.names, &.{"option"}, &.{ "select", "datalist", "template" });
-        if (eq(name, "li")) try implicitEnd(r, &p.names, &.{"li"}, &.{ "ol", "ul", "template" });
-        if (eq(name, "tr")) try implicitEnd(r, &p.names, &.{"tr"}, &.{ "table", "template" });
-        if (eq(name, "td") or eq(name, "th")) try implicitEnd(r, &p.names, &.{ "td", "th" }, &.{ "tr", "table", "template" });
-        if (eq(name, "body")) try implicitEnd(r, &p.names, &.{"head"}, &.{"template"});
-        try r.open(name, try attrs(a, body[name.len..]));
-        if (voidElement(name) or (body[body.len - 1] == '/' and (eq(name, "svg") or eq(name, "math")))) try r.close() else {
-            const owned = try r.allocator.dupe(u8, name);
-            errdefer r.allocator.free(owned);
-            try p.names.append(r.allocator, owned);
-        }
-    }
     }
 };
 pub fn parse(r: *md.Renderer, input: S) !void {
@@ -255,8 +260,8 @@ pub fn hasComplexTable(input: S) bool {
     var span = false;
     var i: usize = 0;
     while (i < input.len) : (i += 1) {
-        if (input[i] == '<' and input.len - i >= 6 and eq(input[i+1..i+6], "table")) table = true;
-        if (input.len - i >= 7 and (eq(input[i..i+7], "rowspan") or eq(input[i..i+7], "colspan"))) span = true;
+        if (input[i] == '<' and input.len - i >= 6 and eq(input[i + 1 .. i + 6], "table")) table = true;
+        if (input.len - i >= 7 and (eq(input[i .. i + 7], "rowspan") or eq(input[i .. i + 7], "colspan"))) span = true;
         if (table and span) return true;
     }
     return false;

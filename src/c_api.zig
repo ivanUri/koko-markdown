@@ -16,7 +16,9 @@ export fn koko_markdown_convert(input: ?[*]const u8, input_len: usize, output: ?
     if (result.len != 0) @memcpy(output.?[0..result.len], result);
     return 0;
 }
-export fn koko_markdown_abi_version() c_uint { return 1; }
+export fn koko_markdown_abi_version() c_uint {
+    return 1;
+}
 test "C ABI size query and conversion" {
     var n: usize = 0;
     try std.testing.expectEqual(@as(c_int, 1), koko_markdown_convert("<p>Hi</p>", 9, null, 0, &n));

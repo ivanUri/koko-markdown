@@ -20,7 +20,7 @@ pub const Options = struct {
 };
 pub const Rule = enum { default, omit, paragraph, strong, emphasis, code };
 pub const Alignment = enum { none, left, right, center };
-pub const Attributes = struct { rowspan: usize = 1, colspan: usize = 1, role: S = "",  alignment: Alignment = .none, checked: bool = false, checkbox: bool = false, hidden: bool = false, aria_hidden: bool = false, href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
+pub const Attributes = struct { rowspan: usize = 1, colspan: usize = 1, role: S = "", alignment: Alignment = .none, checked: bool = false, checkbox: bool = false, hidden: bool = false, aria_hidden: bool = false, href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
 const Tag = enum {
     input,
     h1,
@@ -188,7 +188,13 @@ pub const Renderer = struct {
     }
     pub fn open(r: *Renderer, name: S, a: Attributes) !void {
         const rule = if (r.options.rule) |callback| callback(name, a) else .default;
-        const tag: Tag = switch (rule) { .default, .omit => Tag.from(name), .paragraph => .p, .strong => .strong, .emphasis => .em, .code => .code };
+        const tag: Tag = switch (rule) {
+            .default, .omit => Tag.from(name),
+            .paragraph => .p,
+            .strong => .strong,
+            .emphasis => .em,
+            .code => .code,
+        };
         if (r.stack.items.len >= r.options.max_depth) return error.NestingTooDeep;
         try r.stack.append(r.allocator, .{ .tag = tag, .next = a.start, .rowspan = @max(1, @min(a.rowspan, 256)), .colspan = @max(1, @min(a.colspan, 256)) });
         if (r.suppressed > 0 or rule == .omit or a.hidden or tag == .script or tag == .style or tag == .head or tag == .template or tag == .noscript or
@@ -391,7 +397,10 @@ pub const Renderer = struct {
             return;
         }
         const trailing = r.space;
-        const inline_close = switch (l.tag) { .b, .strong, .em, .i, .del, .s, .strike, .a => true, else => false };
+        const inline_close = switch (l.tag) {
+            .b, .strong, .em, .i, .del, .s, .strike, .a => true,
+            else => false,
+        };
         if (inline_close) r.space = false;
         switch (l.tag) {
             .b, .strong => try r.put("**"),
@@ -415,7 +424,9 @@ pub const Renderer = struct {
             },
             .tr => {
                 try r.skipSpans();
-                if (r.find(.table)) |table| for (table.spans.?) |*span| { span.* -|= 1; };
+                if (r.find(.table)) |table| for (table.spans.?) |*span| {
+                    span.* -|= 1;
+                };
                 if (r.find(.table)) |table| if (table.first) {
                     table.first = false;
                     r.line(1);
@@ -456,7 +467,10 @@ pub fn convertToWriter(allocator: Allocator, input: S, w: *std.Io.Writer, option
 pub fn convert(allocator: Allocator, input: S, options: Options) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
-    try convertToWriter(allocator, input, &out.writer, options);
+    convertToWriter(allocator, input, &out.writer, options) catch |err| switch (err) {
+        error.WriteFailed => return error.OutOfMemory,
+        else => return err,
+    };
     return out.toOwnedSlice();
 }
 fn check(input: S, expected: S, opts: Options) !void {
@@ -655,7 +669,11 @@ test "custom conversion rule" {
     try check("<mark>highlight</mark>", "**highlight**", .{ .rule = Custom.rule });
 }
 
-test { _ = @import("fuzz.zig"); }
+test {
+    _ = @import("fuzz.zig");
+}
 
 pub const Stream = @import("stream.zig").Stream;
-test { _ = @import("stream.zig"); }
+test {
+    _ = @import("stream.zig");
+}

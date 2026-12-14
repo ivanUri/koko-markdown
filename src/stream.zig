@@ -54,43 +54,52 @@ fn safePrefix(p: []const u8) usize {
     var i: usize = 0;
     var safe: usize = 0;
     while (i < p.len) {
-        if (p[i] != '<') { i += 1; continue; }
-        if (i+1 >= p.len) break;
+        if (p[i] != '<') {
+            i += 1;
+            continue;
+        }
+        if (i + 1 >= p.len) break;
         if (std.mem.startsWith(u8, p[i..], "<!--")) {
-            const end = std.mem.find(u8, p[i+4..], "-->") orelse break;
-            i += end+7;
+            const end = std.mem.find(u8, p[i + 4 ..], "-->") orelse break;
+            i += end + 7;
             safe = i;
             continue;
         }
-        if (!std.ascii.isAlphabetic(p[i+1]) and p[i+1] != '/' and p[i+1] != '!' and p[i+1] != '?') { i += 1; continue; }
-        var j = i+1;
+        if (!std.ascii.isAlphabetic(p[i + 1]) and p[i + 1] != '/' and p[i + 1] != '!' and p[i + 1] != '?') {
+            i += 1;
+            continue;
+        }
+        var j = i + 1;
         var quote: u8 = 0;
         while (j < p.len) : (j += 1) {
             const c = p[j];
-            if (quote != 0) { if (c == quote) quote = 0; }
-            else if (c == '"' or c == 39) quote = c
-            else if (c == '>') break;
+            if (quote != 0) {
+                if (c == quote) quote = 0;
+            } else if (c == '"' or c == 39) quote = c else if (c == '>') break;
         }
         if (j == p.len) break;
-        const body = p[i+1..j];
+        const body = p[i + 1 .. j];
         var raw: ?[]const u8 = null;
-        for ([_][]const u8{"script","style","xmp","iframe","noembed","noframes","textarea","title"}) |tag| {
-            if (body.len >= tag.len and std.ascii.eqlIgnoreCase(body[0..tag.len], tag) and (body.len == tag.len or std.ascii.isWhitespace(body[tag.len]))) { raw = tag; break; }
+        for ([_][]const u8{ "script", "style", "xmp", "iframe", "noembed", "noframes", "textarea", "title" }) |tag| {
+            if (body.len >= tag.len and std.ascii.eqlIgnoreCase(body[0..tag.len], tag) and (body.len == tag.len or std.ascii.isWhitespace(body[tag.len]))) {
+                raw = tag;
+                break;
+            }
         }
         if (raw) |tag| {
             var found = false;
-            var k = j+1;
+            var k = j + 1;
             while (k < p.len) : (k += 1) {
-                if (p.len-k < tag.len+3) break;
-                if (p[k] == '<' and p[k+1] == '/' and std.ascii.eqlIgnoreCase(p[k+2..][0..tag.len], tag) and (p[k+2+tag.len] == '>' or std.ascii.isWhitespace(p[k+2+tag.len]))) {
-                    j = std.mem.findScalarPos(u8, p, k+2+tag.len, '>') orelse break;
+                if (p.len - k < tag.len + 3) break;
+                if (p[k] == '<' and p[k + 1] == '/' and std.ascii.eqlIgnoreCase(p[k + 2 ..][0..tag.len], tag) and (p[k + 2 + tag.len] == '>' or std.ascii.isWhitespace(p[k + 2 + tag.len]))) {
+                    j = std.mem.findScalarPos(u8, p, k + 2 + tag.len, '>') orelse break;
                     found = true;
                     break;
                 }
             }
             if (!found) break;
         }
-        i = j+1;
+        i = j + 1;
         safe = i;
     }
     return safe;
@@ -100,7 +109,7 @@ test "all two chunk boundaries" {
     const input = "<p>A &amp; <b>B</b></p><!-- x > y --><script>x < y</script><p>C</p>";
     const expected = try md.convert(a, input, .{});
     defer a.free(expected);
-    for (0..input.len+1) |i| {
+    for (0..input.len + 1) |i| {
         var out: std.Io.Writer.Allocating = .init(a);
         defer out.deinit();
         var stream = try Stream.init(a, &out.writer, .{});

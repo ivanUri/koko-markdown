@@ -15,8 +15,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: zig fmt --check build.zig src
       - run: zig build test
       - run: zig build -Doptimize=ReleaseSafe
+      - run: zig build test -Doptimize=ReleaseFast
+      - run: zig build test -Doptimize=ReleaseSmall
       - run: python tests/cli.py
       - run: python tests/stress.py
       - run: python -m pip install markdownify markdown-it-py

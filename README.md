@@ -109,3 +109,8 @@ for Markdown escaping. These are independent implementations with different defa
 Library callers can set `max_input_bytes` (default 64 MiB), `max_literal_bytes` (default 16 MiB), and opt into `safe_links` to replace destinations with unrecognized explicit schemes. This is not a complete URL sanitizer. Output remains untrusted. The input limit applies to conversion functions, not external DOM events.
 
 Run `python tests/stress.py` for deterministic malformed-fragment smoke testing and `python tools/benchmark.py` after a ReleaseFast build for end-to-end throughput. These are not coverage-guided fuzzing or in-process allocation measurements.
+
+CI also checks formatting and Debug, ReleaseSafe, ReleaseFast and ReleaseSmall
+build/test modes on Windows, Linux and macOS. The differential test is an
+optional reference comparison and installs `markdownify` and `markdown-it-py`
+in the test environment.
