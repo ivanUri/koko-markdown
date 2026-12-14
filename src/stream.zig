@@ -51,7 +51,10 @@ pub const Stream = struct {
     fn drain(s: *Stream) !void {
         const p = s.pending.items;
         const boundary = safePrefix(p);
-        if (boundary == 0) return;
+        if (boundary == 0) {
+            s.blocked = classifyBlocked(p);
+            return;
+        }
         const omit = rawOmitOpening(p[0..boundary]);
         try s.parser.consume(&s.renderer, p[0..boundary]);
         const left = p.len - boundary;
@@ -148,7 +151,7 @@ fn safePrefix(p: []const u8) usize {
     while (i < p.len) {
         if (p[i] != '<') {
             const end = std.mem.findScalarPos(u8, p, i, '<') orelse p.len;
-            safe = safeTextEnd(p, i, end);
+            safe = if (end < p.len) end else safeTextEnd(p, i, end);
             if (safe != end) break;
             i = end;
             continue;
@@ -243,7 +246,16 @@ fn safeTextEnd(p: []const u8, start: usize, end: usize) usize {
     }
     if (amp) |at| {
         const tail = p[at + 1 .. end];
-        if (tail.len <= 34 and (tail.len == 0 or (tail[0] == '#' or std.ascii.isAlphabetic(tail[0])))) return at;
+        if (tail.len <= 34) {
+            var possible = true;
+            for (tail, 0..) |c, index| {
+                if (!std.ascii.isAlphanumeric(c) and !(index == 0 and c == '#')) {
+                    possible = false;
+                    break;
+                }
+            }
+            if (possible) return at;
+        }
     }
     // Renderer.text needs one byte of look-ahead before escaping a numeric
     // ordered-list marker. Retain a trailing line-start digit run so a later
@@ -419,4 +431,21 @@ test "omitted raw opening with quoted delimiter" {
     try stream.feed("discard</script><p>keep</p>");
     try stream.finish();
     try std.testing.expectEqualStrings("keep", out.written());
+}
+
+test "stream flushes text before markup after incomplete entity" {
+    const a = std.testing.allocator;
+    const input = "<p>A &unknown<b>B</b></p>";
+    const expected = try md.convert(a, input, .{});
+    defer a.free(expected);
+    for (0..input.len + 1) |split| {
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        var stream = try Stream.init(a, &out.writer, .{});
+        defer stream.deinit();
+        try stream.feed(input[0..split]);
+        try stream.feed(input[split..]);
+        try stream.finish();
+        try std.testing.expectEqualStrings(expected, out.written());
+    }
 }
