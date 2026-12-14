@@ -11,9 +11,20 @@ fn entity(key: S) ?u21 {
         const n = std.fmt.parseInt(u21, key[if (hex) @as(usize, 2) else 1..], if (hex) 16 else 10) catch return null;
         return if (n == 0 or n > 0x10ffff or (n >= 0xd800 and n <= 0xdfff)) 0xfffd else n;
     }
-    const names = .{ "amp", "quot", "apos", "lt", "gt", "nbsp", "copy", "reg", "hellip", "mdash", "ndash", "bull", "laquo", "raquo" };
-    const chars = [_]u21{ '&', '"', '\'', '<', '>', ' ', '©', '®', '…', '—', '–', '•', '«', '»' };
-    inline for (names, 0..) |name, i| if (std.mem.eql(u8, key, name)) return chars[i];
+    return null;
+}
+pub fn named(key: S) ?S {
+    const entries = &@import("entities.zig").entries;
+    var lo: usize = 0;
+    var hi: usize = entries.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        switch (std.mem.order(u8, key, entries[mid][0])) {
+            .eq => return entries[mid][1],
+            .lt => hi = mid,
+            .gt => lo = mid + 1,
+        }
+    }
     return null;
 }
 fn decode(a: std.mem.Allocator, s: S) !S {
@@ -22,14 +33,22 @@ fn decode(a: std.mem.Allocator, s: S) !S {
     var i: usize = 0;
     while (i < s.len) {
         if (s[i] == '&') {
-            const tail = s[i + 1 .. @min(i + 16, s.len)];
-            if (std.mem.findScalar(u8, tail, ';')) |end| if (entity(tail[0..end])) |cp| {
-                var buf: [4]u8 = undefined;
-                const n = try std.unicode.utf8Encode(cp, &buf);
-                try out.writer.writeAll(buf[0..n]);
-                i += end + 2;
-                continue;
-            };
+            const tail = s[i + 1 .. @min(i + 34, s.len)];
+            if (std.mem.findScalar(u8, tail, ';')) |end| {
+                const key = tail[0..end];
+                if (named(key)) |v| {
+                    try out.writer.writeAll(if (std.mem.eql(u8, v, " ")) " " else v);
+                    i += end + 2;
+                    continue;
+                }
+                if (entity(key)) |cp| {
+                    var buf: [4]u8 = undefined;
+                    const n = try std.unicode.utf8Encode(cp, &buf);
+                    try out.writer.writeAll(buf[0..n]);
+                    i += end + 2;
+                    continue;
+                }
+            }
         }
         try out.writer.writeByte(s[i]);
         i += 1;
@@ -47,6 +66,8 @@ fn attrs(a: std.mem.Allocator, raw: S) !md.Attributes {
     while (s.len > 0) {
         const k = word(s);
         if (k.len == 0) break;
+        if (eq(k, "checked")) res.checked = true;
+        if (eq(k, "hidden")) res.hidden = true;
         s = std.mem.trimStart(u8, s[k.len..], ws);
         if (s.len == 0 or s[0] != '=') continue;
         s = std.mem.trimStart(u8, s[1..], ws);
@@ -56,7 +77,7 @@ fn attrs(a: std.mem.Allocator, raw: S) !md.Attributes {
         var end = start;
         while (end < s.len and (if (q) s[end] != s[0] else !std.ascii.isWhitespace(s[end]))) end += 1;
         const v = try decode(a, s[start..end]);
-        if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
+        if (eq(k, "type")) res.checkbox = eq(v, "checkbox") else if (eq(k, "aria-hidden")) res.aria_hidden = eq(v, "true") else if (eq(k, "align")) res.alignment = if (eq(v, "right")) .right else if (eq(v, "center")) .center else if (eq(v, "left")) .left else .none else if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
         s = std.mem.trimStart(u8, s[@min(s.len, end + start)..], ws);
     }
     return res;
@@ -73,6 +94,25 @@ fn tagEnd(s: S) ?usize {
 fn voidElement(name: S) bool {
     for ([_]S{ "img", "br", "hr", "input", "link", "meta", "source", "area", "base", "col", "embed", "param", "track", "wbr" }) |v| if (eq(name, v)) return true;
     return false;
+}
+fn matches(name: S, group: []const S) bool {
+    for (group) |item| if (eq(name, item)) return true;
+    return false;
+}
+// Close optional end tags only within their list/table scope.
+fn implicitEnd(r: *md.Renderer, names: *std.ArrayList(S), tags: []const S, boundaries: []const S) !void {
+    var i = names.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (matches(names.items[i], boundaries)) break;
+        if (matches(names.items[i], tags)) {
+            while (names.items.len > i) {
+                _ = names.pop();
+                try r.close();
+            }
+            break;
+        }
+    }
 }
 pub fn parse(r: *md.Renderer, input: S) !void {
     var arena = std.heap.ArenaAllocator.init(r.allocator);
@@ -129,7 +169,13 @@ pub fn parse(r: *md.Renderer, input: S) !void {
             }
             continue;
         }
+        if (matches(name, &.{ "p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "pre", "blockquote", "table", "hr" }))
+            try implicitEnd(r, &names, &.{"p"}, &.{ "td", "th", "li", "table", "template" });
+        if (eq(name, "li")) try implicitEnd(r, &names, &.{"li"}, &.{ "ol", "ul", "template" });
+        if (eq(name, "tr")) try implicitEnd(r, &names, &.{"tr"}, &.{ "table", "template" });
+        if (eq(name, "td") or eq(name, "th")) try implicitEnd(r, &names, &.{ "td", "th" }, &.{ "tr", "table", "template" });
+        if (eq(name, "body")) try implicitEnd(r, &names, &.{"head"}, &.{"template"});
         try r.open(name, try attrs(a, body[name.len..]));
-        if (voidElement(name) or body[body.len - 1] == '/') try r.close() else try names.append(r.allocator, name);
+        if (voidElement(name) or (body[body.len - 1] == '/' and (eq(name, "svg") or eq(name, "math")))) try r.close() else try names.append(r.allocator, name);
     }
 }

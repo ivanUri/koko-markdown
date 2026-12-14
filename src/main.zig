@@ -13,8 +13,12 @@ pub fn main(init: std.process.Init) !void {
     while (i < args.len) : (i += 1) {
         const arg = args[i];
         if (eq(u8, arg, "--help")) {
-            std.debug.print("koko-markdown [input.html|-] [-o output.md] [--mode ai|standard] [--base-url URL] [--no-images]\n", .{});
+            std.debug.print("koko-markdown [input.html|-] [-o output.md] [--mode ai|standard] [--base-url URL] [--no-images] [--setext] [--text-links] [--bullet dash|star|plus]\n", .{});
             return;
+        } else if (eq(u8, arg, "--setext")) options.heading_style = .setext else if (eq(u8, arg, "--text-links")) options.links = .text else if (eq(u8, arg, "--bullet")) {
+            i += 1;
+            if (i >= args.len) return error.MissingArgument;
+            options.bullet = std.meta.stringToEnum(@TypeOf(options.bullet), args[i]) orelse return error.InvalidBullet;
         } else if (eq(u8, arg, "--no-images")) options.include_images = false else if (eq(u8, arg, "--mode") or eq(u8, arg, "--base-url") or eq(u8, arg, "-o")) {
             i += 1;
             if (i >= args.len) return error.MissingArgument;

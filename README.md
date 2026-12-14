@@ -8,6 +8,7 @@ dependencies. Experimental, with an English CLI and UTF-8 text support.
 ```sh
 zig build test
 zig build
+python3 tests/cli.py
 echo '<h1>Hello</h1><p>Welcome to <strong>Koko</strong></p>' | zig-out/bin/koko-markdown
 zig-out/bin/koko-markdown input.html --mode ai --no-images --base-url https://example.org/ -o output.md
 ```
@@ -22,6 +23,17 @@ Welcome to **Koko**
 
 The CLI reads stdin by default or accepts a file path. It buffers the input
 (up to 64 MiB) and output. The CLI appends a newline to nonempty output.
+
+## Output options
+
+| CLI | Zig option | Behavior |
+| --- | --- | --- |
+| `--setext` | `.heading_style = .setext` | Underline H1 and H2. H3–H6 always use hashes. |
+| `--bullet plus` | `.bullet = .plus` | Choose dash (default), star or plus. |
+| `--text-links` | `.links = .text` | Preserve the link label and omit the destination. |
+| `--mode ai` | `.mode = .ai` | Omit nav, aside, footer and aria-hidden=true subtrees. |
+| `--no-images` | `.include_images = false` | Drop images. |
+| `--base-url URL` | `.base_url = "https://example.org/"` | Resolve relative links and image sources. |
 
 ## Library
 
@@ -58,9 +70,9 @@ try r.finish();
 ```
 
 The renderer handles headings, paragraphs, emphasis, strikethrough, links,
-images, nested lists, quotes, fenced code and simple pipe tables. The first
+images, nested lists, quotes, fenced code and GFM task lists and pipe tables with column alignment. The first
 row becomes the table header. Both modes omit head, script, style, template
-and noscript. AI mode also omits nav, aside and footer. The optional
+and noscript, plus elements carrying the hidden attribute. AI mode also omits nav, aside and footer. The optional
 `skip` predicate receives the original tag name and can omit more subtrees.
 Set `include_images = false` to omit images. Relative links use Zig's
 URI resolver when `base_url` is provided.
@@ -68,8 +80,26 @@ URI resolver when `base_url` is provided.
 ## Limits
 
 The built-in tokenizer targets well-formed fragments. It handles numeric
-references and common named entities, with a nesting limit of 512. It does
+references and all 2,125 semicolon-terminated HTML named references.
+Nonbreaking spaces from named references are normalized to spaces. The
+nesting limit is 512. It recovers common omitted end tags for paragraphs,
+list items, rows and cells. It does
 not implement HTML5 tree recovery, CSS visibility, JavaScript execution,
 table spans or complete CommonMark escaping. Use an external DOM for complex
 pages. AI mode only filters tags and may discard useful content.
 Output can contain arbitrary link destinations. Treat it as untrusted data.
+
+
+## Development
+
+The library and executable require only Zig. Python is optional for the CLI
+smoke tests and regenerating the checked-in entity data. Run
+`python3 tools/entities.py` followed by `zig fmt src/entities.zig` and
+`zig build test`. The generator uses Python's html.entities.html5 mapping
+of the [WHATWG character references](https://html.spec.whatwg.org/entities.json).
+Tests check the sorted order and look up every entry.
+
+Design references include [Turndown](https://github.com/mixmark-io/turndown)
+for output preferences, [markdownify](https://github.com/matthewwithanm/python-markdownify)
+for table handling and [html-to-markdown](https://github.com/JohannesKaufmann/html-to-markdown)
+for Markdown escaping. These are independent implementations with different defaults.

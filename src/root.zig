@@ -4,12 +4,17 @@ const S = []const u8;
 const Allocator = std.mem.Allocator;
 pub const Options = struct {
     mode: enum { standard, ai } = .standard,
+    heading_style: enum { atx, setext } = .atx,
+    bullet: enum { dash, star, plus } = .dash,
+    links: enum { inline_link, text } = .inline_link,
     include_images: bool = true,
     base_url: ?S = null,
     skip: ?*const fn (S) bool = null,
 };
-pub const Attributes = struct { href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
+pub const Alignment = enum { none, left, right, center };
+pub const Attributes = struct { alignment: Alignment = .none, checked: bool = false, checkbox: bool = false, hidden: bool = false, aria_hidden: bool = false, href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
 const Tag = enum {
+    input,
     h1,
     h2,
     h3,
@@ -57,7 +62,7 @@ const Tag = enum {
         return .other;
     }
 };
-const Level = struct { tag: Tag, next: usize = 1, href: ?[]u8 = null, cells: usize = 0, first: bool = true };
+const Level = struct { tag: Tag, next: usize = 1, href: ?[]u8 = null, columns: std.ArrayList(Alignment) = .empty, first: bool = true };
 /// One renderer per document. DOM callers supply already decoded text and balanced events.
 pub const Renderer = struct {
     allocator: Allocator,
@@ -77,7 +82,10 @@ pub const Renderer = struct {
     lang_len: usize = 0,
 
     pub fn deinit(r: *Renderer) void {
-        for (r.stack.items) |l| if (l.href) |h| r.allocator.free(h);
+        for (r.stack.items) |*l| {
+            if (l.href) |h| r.allocator.free(h);
+            l.columns.deinit(r.allocator);
+        }
         r.stack.deinit(r.allocator);
         if (r.literal != null) r.content.deinit();
     }
@@ -110,14 +118,18 @@ pub const Renderer = struct {
     pub fn text(r: *Renderer, s: S) !void {
         if (r.suppressed > 0) return;
         if (r.literal != null) return r.content.writer.writeAll(s);
-        for (s) |c| {
+        var number = false;
+        for (s, 0..) |c, i| {
             if (std.ascii.isWhitespace(c)) {
+                number = false;
                 if (r.pending == 0 and r.started and !r.after_marker) r.space = true;
                 continue;
             }
             const bol = !r.started or r.pending > 0;
+            const ordered = number and (c == '.' or c == ')') and (i + 1 == s.len or std.ascii.isWhitespace(s[i + 1]));
+            number = (bol or number) and std.ascii.isDigit(c);
             try r.flush();
-            if (std.mem.findScalar(u8, "\\`*_[]<>|", c) != null or (bol and std.mem.findScalar(u8, "#+-", c) != null)) try r.writer.writeByte('\\');
+            if (ordered or (c == '!' and i + 1 < s.len and s[i + 1] == '[') or (c == '~' and (bol or (i + 1 < s.len and s[i + 1] == '~'))) or (bol and c == '=') or std.mem.findScalar(u8, "\\`*_[]<>|", c) != null or (bol and std.mem.findScalar(u8, "#+-", c) != null)) try r.writer.writeByte('\\');
             try r.writer.writeByte(c);
         }
     }
@@ -147,18 +159,23 @@ pub const Renderer = struct {
         const tag = Tag.from(name);
         if (r.stack.items.len >= 512) return error.NestingTooDeep;
         try r.stack.append(r.allocator, .{ .tag = tag, .next = a.start });
-        if (r.suppressed > 0 or tag == .script or tag == .style or tag == .head or tag == .template or tag == .noscript or
-            (r.options.mode == .ai and (tag == .nav or tag == .footer or tag == .aside)) or (if (r.options.skip) |skip| skip(name) else false))
+        if (r.suppressed > 0 or a.hidden or tag == .script or tag == .style or tag == .head or tag == .template or tag == .noscript or
+            (r.options.mode == .ai and (a.aria_hidden or tag == .nav or tag == .footer or tag == .aside)) or (if (r.options.skip) |skip| skip(name) else false))
         {
             r.suppressed += 1;
             return;
         }
         if (r.literal != null) {
-            if (tag == .code and std.mem.startsWith(u8, a.class, "language-")) {
-                for (a.class[9..]) |c| {
-                    if (r.lang_len == 64 or !(std.ascii.isAlphanumeric(c) or c == '+' or c == '-' or c == '_')) break;
-                    r.language[r.lang_len] = c;
-                    r.lang_len += 1;
+            if (tag == .code) {
+                var classes = std.mem.tokenizeAny(u8, a.class, " \t\r\n");
+                while (classes.next()) |class| {
+                    if (!std.mem.startsWith(u8, class, "language-")) continue;
+                    for (class[9..]) |c| {
+                        if (r.lang_len == 64 or !(std.ascii.isAlphanumeric(c) or c == '+' or c == '-' or c == '_')) break;
+                        r.language[r.lang_len] = c;
+                        r.lang_len += 1;
+                    }
+                    break;
                 }
             }
             if (tag == .br) try r.content.writer.writeByte('\n');
@@ -167,7 +184,8 @@ pub const Renderer = struct {
         switch (tag) {
             .h1, .h2, .h3, .h4, .h5, .h6 => {
                 r.line(2);
-                try r.put("######"[0 .. @as(usize, @backingInt(tag)) + 1]);
+                if (r.options.heading_style == .setext and (tag == .h1 or tag == .h2)) return;
+                try r.put("######"[0 .. name[1] - '0']);
                 r.space = true;
             },
             .p, .div, .article, .section, .main, .header, .nav, .aside, .footer => if (r.lists == 0 and r.find(.tr) == null) r.line(2),
@@ -185,9 +203,13 @@ pub const Renderer = struct {
                 try r.put("---");
                 r.line(2);
             },
-            .a => if (a.href) |h| {
+            .a => if (if (r.options.links == .text) null else a.href) |h| {
                 r.stack.items[r.stack.items.len - 1].href = try r.allocator.dupe(u8, h);
                 try r.put("[");
+            },
+            .input => if (a.checkbox and r.find(.li) != null) {
+                try r.put(if (a.checked) "[x]" else "[ ]");
+                r.space = true;
             },
             .img => if (r.options.include_images) {
                 if (a.src) |src| {
@@ -217,7 +239,11 @@ pub const Renderer = struct {
                         return;
                     }
                 }
-                try r.put("-");
+                try r.put(switch (r.options.bullet) {
+                    .dash => "-",
+                    .star => "*",
+                    .plus => "+",
+                });
                 r.space = true;
             },
             .blockquote => {
@@ -235,14 +261,14 @@ pub const Renderer = struct {
                 try r.put("|");
             },
             .td, .th => {
-                if (r.find(.tr)) |row| row.cells += 1;
+                if (r.find(.tr)) |row| try row.columns.append(r.allocator, a.alignment);
                 r.space = true;
             },
             else => {},
         }
         switch (tag) {
             .strong, .b, .i, .em, .del, .s, .strike => r.after_marker = true,
-            .a => if (a.href != null) {
+            .a => if (a.href != null and r.options.links != .text) {
                 r.after_marker = true;
             },
             else => {},
@@ -264,14 +290,29 @@ pub const Renderer = struct {
             try r.writer.writeAll(r.language[0..r.lang_len]);
             try r.writer.writeByte('\n');
         } else if (pad) try r.writer.writeByte(' ');
-        try r.writer.writeAll(s);
+        if (t == .code) {
+            for (s) |c| {
+                if (c == '|' and r.find(.tr) != null) try r.writer.writeByte('\\');
+                try r.writer.writeByte(if (c == '\n' or c == '\r') ' ' else c);
+            }
+        } else if (r.quotes > 0) {
+            var lines = std.mem.splitScalar(u8, s, '\n');
+            while (lines.next()) |part| {
+                if (part.len == 0 and lines.index == null) break;
+                for (0..r.quotes) |_| try r.writer.writeAll("> ");
+                try r.writer.writeAll(part);
+                if (lines.index != null) try r.writer.writeByte('\n');
+            }
+        } else try r.writer.writeAll(s);
         if (t == .pre and !std.mem.endsWith(u8, s, "\n")) try r.writer.writeByte('\n');
+        if (t == .pre) for (0..r.quotes) |_| try r.writer.writeAll("> ");
         if (pad) try r.writer.writeByte(' ');
         try r.writer.splatByteAll('`', n);
         if (t == .pre) r.line(2);
     }
     pub fn close(r: *Renderer) !void {
-        const l = r.stack.pop() orelse return error.UnbalancedEvents;
+        var l = r.stack.pop() orelse return error.UnbalancedEvents;
+        defer l.columns.deinit(r.allocator);
         defer if (l.href) |h| r.allocator.free(h);
         if (r.suppressed > 0) {
             r.suppressed -= 1;
@@ -309,11 +350,23 @@ pub const Renderer = struct {
                     table.first = false;
                     r.line(1);
                     try r.put("|");
-                    for (0..l.cells) |_| try r.put(" --- |");
+                    for (l.columns.items) |alignment| try r.put(switch (alignment) {
+                        .left => " :--- |",
+                        .right => " ---: |",
+                        .center => " :---: |",
+                        .none => " --- |",
+                    });
                 };
                 r.line(1);
             },
-            .table, .h1, .h2, .h3, .h4, .h5, .h6, .p, .div, .article, .section, .main, .header, .footer, .nav, .aside => if (r.lists == 0 and r.find(.tr) == null) r.line(2),
+            .h1, .h2 => {
+                if (r.options.heading_style == .setext and r.pending == 0) {
+                    r.line(1);
+                    try r.put(if (l.tag == .h1) "===" else "---");
+                }
+                r.line(2);
+            },
+            .table, .h3, .h4, .h5, .h6, .p, .div, .article, .section, .main, .header, .footer, .nav, .aside => if (r.lists == 0 and r.find(.tr) == null) r.line(2),
             else => {},
         }
         if (r.pending == 0) r.space = trailing;
@@ -394,4 +447,64 @@ test "custom filter" {
 }
 test "inline code and breaks" {
     try check("<code>a`b</code><br>c", "``a`b``  \nc", .{});
+}
+test "named references including multi-codepoint and unknown names" {
+    try check("&eacute; &NotEqualTilde; &CounterClockwiseContourIntegral; &bogus;", "é ≂̸ ∳ &bogus;", .{});
+}
+test "GFM checkbox lists and omitted end tags" {
+    try check("<ul><li><input type=checkbox checked>one<li><input type=checkbox>two</ul>", "- [x] one\n- [ ] two", .{});
+}
+test "optional paragraph and head boundaries" {
+    try check("<head><title>hidden</title><body><p>First<p>Second", "First\n\nSecond", .{});
+}
+test "table alignment and implicit cells" {
+    try check("<table><tr><th align=left>L<th align=center>C<th align=right>R<tr><td>A<td>B<td>C</table>", "| L | C | R |\n| :--- | :---: | ---: |\n| A | B | C |", .{});
+}
+test "table inline code pipes" {
+    try check("<table><tr><td><code>a|b</code></td></tr></table>", "| `a\\|b` |\n| --- |", .{});
+}
+test "headings links and list preferences" {
+    try check("<h1>Title</h1><h2>Sub</h2><ul><li><a href='/'>Docs</a></li></ul>", "Title\n===\n\nSub\n---\n\n* Docs", .{ .heading_style = .setext, .links = .text, .bullet = .star });
+}
+test "AI omits hidden subtrees" {
+    try check("<span hidden>one</span><div aria-hidden=true>two</div>three", "three", .{ .mode = .ai });
+    try check("<span aria-hidden=true>one</span>", "one", .{});
+}
+test "do not turn numbered text into lists" {
+    try check("<p>1. Item</p><p>2026.12</p>", "1\\. Item\n\n2026.12", .{});
+}
+test "code fence in quote and multiple CSS classes" {
+    try check("<blockquote><pre><code class='hljs language-zig'>a\nb</code></pre></blockquote>", "> ```zig\n> a\n> b\n> ```", .{});
+}
+test "unquoted href ending in slash" {
+    try check("<a href=https://example.org/>site</a>", "[site](https://example.org/)", .{});
+}
+test "all ATX levels independent of enum ordinals" {
+    try check("<H1>A</H1><h2>B</h2><h3>C</h3><h4>D</h4><h5>E</h5><h6>F</h6>", "# A\n\n## B\n\n### C\n\n#### D\n\n##### E\n\n###### F", .{});
+}
+test "nested implicit list boundaries" {
+    try check("<ul><li>a<ol><li>b<li>c</ol><li>d</ul>", "- a\n    1. b\n    2. c\n- d", .{});
+}
+test "DOM and HTML share option semantics" {
+    var w: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer w.deinit();
+    var r: Renderer = .{ .allocator = std.testing.allocator, .writer = &w.writer, .options = .{ .bullet = .plus } };
+    defer r.deinit();
+    try r.open("ul", .{});
+    try r.open("li", .{});
+    try r.open("input", .{ .checkbox = true, .checked = true });
+    try r.close();
+    try r.text("Done");
+    try r.close();
+    try r.close();
+    try r.finish();
+    try std.testing.expectEqualStrings("+ [x] Done", w.written());
+}
+test "generated entity table sorted and searchable" {
+    const entries = &@import("entities.zig").entries;
+    try std.testing.expectEqual(2125, entries.len);
+    for (entries, 0..) |entry, i| {
+        if (i > 0) try std.testing.expect(std.mem.order(u8, entries[i - 1][0], entry[0]) == .lt);
+        try std.testing.expectEqualStrings(entry[1], html.named(entry[0]).?);
+    }
 }
