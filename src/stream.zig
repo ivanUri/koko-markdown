@@ -94,7 +94,13 @@ pub const Stream = struct {
             return false;
         }
         const name = rawOmitName(tag);
-        if (candidate.len < name.len + 2) return false;
+        if (candidate.len < name.len + 2) {
+            if (!std.ascii.eqlIgnoreCase(candidate[2..], name[0 .. candidate.len - 2])) {
+                s.raw_candidate_len = if (byte == '<') 1 else 0;
+                if (byte == '<') s.raw_candidate[0] = '<';
+            }
+            return false;
+        }
         if (!std.ascii.eqlIgnoreCase(candidate[2 .. 2 + name.len], name)) {
             s.raw_candidate_len = if (byte == '<') 1 else 0;
             if (byte == '<') s.raw_candidate[0] = '<';
@@ -221,8 +227,8 @@ fn rawOmitTag(name: []const u8) ?Stream.RawOmit {
 
 fn rawOmitOpening(p: []const u8) ?Stream.RawOmit {
     if (p.len < 3 or p[0] != '<' or p[1] == '/') return null;
-    const end = std.mem.findScalar(u8, p, '>') orelse return null;
-    if (end + 1 != p.len) return null;
+    const end = p.len - 1;
+    if (p[end] != '>') return null;
     const body = p[1..end];
     const name_end = std.mem.findAny(u8, body, " \t\r\n/") orelse body.len;
     return rawOmitTag(body[0..name_end]);
@@ -402,4 +408,15 @@ test "raw close is emitted at the closing delimiter" {
     try stream.feed(">");
     try std.testing.expectEqualStrings("hello", out.written());
     try stream.finish();
+}
+
+test "omitted raw opening with quoted delimiter" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var stream = try Stream.init(std.testing.allocator, &out.writer, .{});
+    defer stream.deinit();
+    try stream.feed("<script data-x=\">\">");
+    try stream.feed("discard</script><p>keep</p>");
+    try stream.finish();
+    try std.testing.expectEqualStrings("keep", out.written());
 }
