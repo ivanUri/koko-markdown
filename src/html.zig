@@ -126,22 +126,27 @@ fn implicitEnd(r: *md.Renderer, names: *std.ArrayList(S), tags: []const S, bound
         if (matches(names.items[i], boundaries)) break;
         if (matches(names.items[i], tags)) {
             while (names.items.len > i) {
-                _ = names.pop();
+                r.allocator.free(names.pop().?);
                 try r.close();
             }
             break;
         }
     }
 }
-pub fn parse(r: *md.Renderer, input: S) !void {
-    var arena = std.heap.ArenaAllocator.init(r.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var names: std.ArrayList(S) = .empty;
-    defer names.deinit(r.allocator);
+pub const Parser = struct {
+    arena: std.heap.ArenaAllocator,
+    names: std.ArrayList(S) = .empty,
+    pub fn init(a: std.mem.Allocator) Parser { return .{ .arena = std.heap.ArenaAllocator.init(a) }; }
+    pub fn deinit(p: *Parser, a: std.mem.Allocator) void {
+        for (p.names.items) |name| a.free(name);
+        p.names.deinit(a);
+        p.arena.deinit();
+    }
+    pub fn consume(p: *Parser, r: *md.Renderer, input: S) !void {
+        const a = p.arena.allocator();
     var s = input;
     while (s.len > 0) {
-        _ = arena.reset(.retain_capacity);
+        _ = p.arena.reset(.retain_capacity);
         if (s[0] != '<' or s.len == 1 or (!std.ascii.isAlphabetic(s[1]) and std.mem.findScalar(u8, "/!?", s[1]) == null)) {
             const end = std.mem.findScalarPos(u8, s, 1, '<') orelse s.len;
             try r.text(try decode(a, s[0..end], false));
@@ -163,12 +168,12 @@ pub fn parse(r: *md.Renderer, input: S) !void {
         const name = word(body);
         if (name.len == 0 or name[0] == '!' or name[0] == '?') continue;
         if (closing) {
-            var i = names.items.len;
+            var i = p.names.items.len;
             while (i > 0) {
                 i -= 1;
-                if (eq(names.items[i], name)) {
-                    while (names.items.len > i) {
-                        _ = names.pop();
+                if (eq(p.names.items[i], name)) {
+                    while (p.names.items.len > i) {
+                        r.allocator.free(p.names.pop().?);
                         try r.close();
                     }
                     break;
@@ -202,16 +207,26 @@ pub fn parse(r: *md.Renderer, input: S) !void {
             continue;
         }
         if (matches(name, &.{ "p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "pre", "blockquote", "table", "hr" }))
-            try implicitEnd(r, &names, &.{"p"}, &.{ "td", "th", "li", "table", "template" });
-        if (eq(name, "dt") or eq(name, "dd")) try implicitEnd(r, &names, &.{ "dt", "dd" }, &.{ "dl", "template" });
-        if (eq(name, "option")) try implicitEnd(r, &names, &.{"option"}, &.{ "select", "datalist", "template" });
-        if (eq(name, "li")) try implicitEnd(r, &names, &.{"li"}, &.{ "ol", "ul", "template" });
-        if (eq(name, "tr")) try implicitEnd(r, &names, &.{"tr"}, &.{ "table", "template" });
-        if (eq(name, "td") or eq(name, "th")) try implicitEnd(r, &names, &.{ "td", "th" }, &.{ "tr", "table", "template" });
-        if (eq(name, "body")) try implicitEnd(r, &names, &.{"head"}, &.{"template"});
+            try implicitEnd(r, &p.names, &.{"p"}, &.{ "td", "th", "li", "table", "template" });
+        if (eq(name, "dt") or eq(name, "dd")) try implicitEnd(r, &p.names, &.{ "dt", "dd" }, &.{ "dl", "template" });
+        if (eq(name, "option")) try implicitEnd(r, &p.names, &.{"option"}, &.{ "select", "datalist", "template" });
+        if (eq(name, "li")) try implicitEnd(r, &p.names, &.{"li"}, &.{ "ol", "ul", "template" });
+        if (eq(name, "tr")) try implicitEnd(r, &p.names, &.{"tr"}, &.{ "table", "template" });
+        if (eq(name, "td") or eq(name, "th")) try implicitEnd(r, &p.names, &.{ "td", "th" }, &.{ "tr", "table", "template" });
+        if (eq(name, "body")) try implicitEnd(r, &p.names, &.{"head"}, &.{"template"});
         try r.open(name, try attrs(a, body[name.len..]));
-        if (voidElement(name) or (body[body.len - 1] == '/' and (eq(name, "svg") or eq(name, "math")))) try r.close() else try names.append(r.allocator, name);
+        if (voidElement(name) or (body[body.len - 1] == '/' and (eq(name, "svg") or eq(name, "math")))) try r.close() else {
+            const owned = try r.allocator.dupe(u8, name);
+            errdefer r.allocator.free(owned);
+            try p.names.append(r.allocator, owned);
+        }
     }
+    }
+};
+pub fn parse(r: *md.Renderer, input: S) !void {
+    var p = Parser.init(r.allocator);
+    defer p.deinit(r.allocator);
+    try p.consume(r, input);
 }
 
 test "legacy numeric references" {

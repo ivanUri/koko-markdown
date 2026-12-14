@@ -656,3 +656,6 @@ test "custom conversion rule" {
 }
 
 test { _ = @import("fuzz.zig"); }
+
+pub const Stream = @import("stream.zig").Stream;
+test { _ = @import("stream.zig"); }
