@@ -11,12 +11,15 @@ documentation were updated.
 
 Native builds and tests, CLI smoke tests, malformed-input stress tests,
 differential tests and cross-compilation builds pass on the available Windows
-host. The library remains intentionally limited HTML fragment conversion, not a
-full browser HTML5 implementation.
+host. The incremental adapter now retains a small lexical-state classification
+for incomplete text, tags, comments and raw-text elements, avoiding a full
+pending-buffer scan on every one-byte feed. The library remains intentionally
+limited HTML fragment conversion, not a full browser HTML5 implementation.
 
 ## 2. Repository state before implementation
 
-- Branch: main, clean at commit af13298.
+- Initial audited checkout: main at commit af13298.
+- Final validated checkout for this report: main at commit c929f66.
 - Declared toolchain: Zig 0.17.1.
 - Local baseline: Zig was absent from PATH; the exact 0.17.1 archive was
   installed under the workspace .tools directory for validation.
@@ -36,6 +39,8 @@ generated WHATWG entity data, and optional Python smoke/reference tools.
   allocating writer instead of the allocator's OutOfMemory error.
 - P2: source formatting was not enforced by CI.
 - P2: the README did not state the current CI/reference-test boundaries.
+- P1: streaming could rescan an incomplete lexical unit on every feed and a
+  split numeric ordered-list marker could differ from one-shot conversion.
 
 ## 5. Root causes
 
@@ -52,6 +57,9 @@ also conflicted with Zig 0.17.1's stricter shadowing diagnostics.
   convert(); caller-provided convertToWriter errors remain unchanged.
 - Formatted all build.zig and src files with Zig 0.17.1.
 - Added formatting and ReleaseFast/ReleaseSmall test checks to CI.
+- Added blocked lexical-state tracking for incomplete stream units and retained
+  numeric punctuation lookahead across chunk boundaries.
+- Added regression coverage for every split position of `123.abc`.
 - Updated README validation notes and this report.
 
 ## 7. Feature completeness
@@ -65,7 +73,9 @@ options.
 HTML5 tree construction/recovery, CSS visibility, JavaScript execution, table
 spans in the normal renderer, and complete CommonMark escaping remain outside
 the core scope. Incremental streaming now flushes safe text at feed boundaries
-while retaining incomplete tags, entities and raw-text elements.
+while retaining incomplete tags, entities and raw-text elements. Chunking
+invariance is tested for the explicit numeric punctuation boundary, but this is
+not a claim of full browser tokenizer equivalence.
 
 ## 8. Public API changes
 
@@ -112,6 +122,8 @@ valid caller pointers and lengths, as required by a C pointer API.
 - VERIFIED: CLI smoke tests pass.
 - VERIFIED: 200 deterministic malformed-fragment stress cases pass.
 - VERIFIED: differential smoke tests pass with markdownify and markdown-it-py.
+- VERIFIED: all split positions of the explicit `123.abc` streaming boundary
+  match one-shot conversion.
 - VERIFIED: C ABI size-query test and allocation-failure cleanup pass.
 - FAIL: 0 observed.
 - SKIP: 0 intentional test skips observed.
@@ -130,14 +142,16 @@ coverage number is claimed.
 ## 14. Benchmark
 
 The current ReleaseFast CLI benchmark, median of five process runs per input,
-reported:
+reported on the validation Windows host:
 
-- plain: 4.90 MiB/s
-- entities: 5.10 MiB/s
-- mixed: 2.06 MiB/s
+- plain: 129.46 MiB/s
+- entities: 126.94 MiB/s
+- mixed: 77.86 MiB/s
 
-No pre-change benchmark was captured, so no before/after performance claim is
-made. These include process startup and I/O.
+The benchmark includes process startup and I/O. No pre-change sample was
+captured, so no before/after performance claim is made. The blocked-state change
+is covered by deterministic chunking tests; no latency threshold is asserted
+because host scheduling and allocator behavior make such a threshold unstable.
 
 ## 15. Validation environment
 
