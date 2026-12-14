@@ -103,3 +103,9 @@ Design references include [Turndown](https://github.com/mixmark-io/turndown)
 for output preferences, [markdownify](https://github.com/matthewwithanm/python-markdownify)
 for table handling and [html-to-markdown](https://github.com/JohannesKaufmann/html-to-markdown)
 for Markdown escaping. These are independent implementations with different defaults.
+
+## Hardening and measurement
+
+Library callers can set `max_input_bytes` (default 64 MiB), `max_literal_bytes` (default 16 MiB), and opt into `safe_links` to replace destinations with unrecognized explicit schemes. This is not a complete URL sanitizer. Output remains untrusted. The input limit applies to conversion functions, not external DOM events.
+
+Run `python tests/stress.py` for deterministic malformed-fragment smoke testing and `python tools/benchmark.py` after a ReleaseFast build for end-to-end throughput. These are not coverage-guided fuzzing or in-process allocation measurements.

@@ -8,6 +8,9 @@ pub const Options = struct {
     bullet: enum { dash, star, plus } = .dash,
     links: enum { inline_link, text } = .inline_link,
     include_images: bool = true,
+    max_input_bytes: usize = 64 * 1024 * 1024,
+    max_literal_bytes: usize = 16 * 1024 * 1024,
+    safe_links: bool = false,
     base_url: ?S = null,
     skip: ?*const fn (S) bool = null,
 };
@@ -120,7 +123,10 @@ pub const Renderer = struct {
     }
     pub fn text(r: *Renderer, s: S) !void {
         if (r.suppressed > 0) return;
-        if (r.literal != null) return r.content.writer.writeAll(s);
+        if (r.literal != null) {
+            if (s.len > r.options.max_literal_bytes -| r.content.written().len) return error.LiteralTooLarge;
+            return r.content.writer.writeAll(s);
+        }
         for (s, 0..) |c, i| {
             if (std.ascii.isWhitespace(c)) {
                 r.line_digits = false;
@@ -141,7 +147,9 @@ pub const Renderer = struct {
         var value = std.mem.trim(u8, raw, " \r\n\t");
         if (r.options.base_url) |base| {
             const uri = std.Uri.parse(base) catch return error.InvalidBaseUrl;
-            const buf = try r.allocator.alloc(u8, base.len + 2 * value.len + 8);
+            const doubled = try std.math.mul(usize, 2, value.len);
+            const capacity = try std.math.add(usize, try std.math.add(usize, base.len, doubled), 8);
+            const buf = try r.allocator.alloc(u8, capacity);
             defer r.allocator.free(buf);
             @memcpy(buf[0..value.len], value);
             var rest = buf;
@@ -149,6 +157,13 @@ pub const Renderer = struct {
                 try tmp.writer.print("{f}", .{resolved});
                 value = tmp.written();
             } else |_| {}
+        }
+        if (r.options.safe_links) {
+            const colon = std.mem.findScalar(u8, value, ':');
+            if (colon) |i| {
+                const scheme = value[0..i];
+                if (!std.ascii.eqlIgnoreCase(scheme, "http") and !std.ascii.eqlIgnoreCase(scheme, "https") and !std.ascii.eqlIgnoreCase(scheme, "mailto")) value = "#";
+            }
         }
         try r.writer.writeAll("](");
         for (value) |c| switch (c) {
@@ -180,7 +195,10 @@ pub const Renderer = struct {
                     break;
                 }
             }
-            if (tag == .br) try r.content.writer.writeByte('\n');
+            if (tag == .br) {
+                if (r.content.written().len >= r.options.max_literal_bytes) return error.LiteralTooLarge;
+                try r.content.writer.writeByte('\n');
+            }
             return;
         }
         switch (tag) {
@@ -379,6 +397,7 @@ pub const Renderer = struct {
     }
 };
 pub fn convertToWriter(allocator: Allocator, input: S, w: *std.Io.Writer, options: Options) !void {
+    if (input.len > options.max_input_bytes) return error.InputTooLarge;
     var r: Renderer = .{ .allocator = allocator, .writer = w, .options = options };
     defer r.deinit();
     try html.parse(&r, input);
@@ -527,4 +546,12 @@ test "ordered text across DOM events" {
     try r.text(". item");
     try r.finish();
     try std.testing.expectEqualStrings("12\\. item", w.written());
+}
+
+test "resource limits" {
+    try std.testing.expectError(error.InputTooLarge, convert(std.testing.allocator, "abcd", .{ .max_input_bytes = 3 }));
+    try std.testing.expectError(error.LiteralTooLarge, convert(std.testing.allocator, "<code>abcd</code>", .{ .max_literal_bytes = 3 }));
+}
+test "optional link scheme policy" {
+    try check("<a href='javascript:alert(1)'>x</a>", "[x](#)", .{ .safe_links = true });
 }

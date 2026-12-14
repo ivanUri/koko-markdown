@@ -30,6 +30,7 @@ pub fn named(key: S) ?S {
 fn decode(a: std.mem.Allocator, s: S) !S {
     if (std.mem.findScalar(u8, s, '&') == null) return s;
     var out: std.Io.Writer.Allocating = .init(a);
+    errdefer out.deinit();
     var i: usize = 0;
     while (i < s.len) {
         if (s[i] == '&') {
