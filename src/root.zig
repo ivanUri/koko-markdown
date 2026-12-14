@@ -137,7 +137,8 @@ pub const Renderer = struct {
 
     fn allowedLinkScheme(value: S) bool {
         const colon = std.mem.findScalar(u8, value, ':') orelse return true;
-        if (colon == 0) return true;
+        if (colon == 0) return false;
+        if (std.mem.findAny(u8, value[0..colon], "/?#") != null) return true;
         var scheme: [64]u8 = undefined;
         if (colon > scheme.len) return false;
         var len: usize = 0;
@@ -714,4 +715,10 @@ test {
 
 test "table width is bounded" {
     try std.testing.expectError(error.TableTooWide, convert(std.testing.allocator, "<table><tr><td colspan=256>a</td><td>b</td></tr></table>", .{}));
+}
+
+test "safe link scheme distinguishes relative path colons" {
+    try std.testing.expect(Renderer.allowedLinkScheme("./path:part"));
+    try std.testing.expect(!Renderer.allowedLinkScheme(":invalid"));
+    try std.testing.expect(!Renderer.allowedLinkScheme("javascript:alert(1)"));
 }
