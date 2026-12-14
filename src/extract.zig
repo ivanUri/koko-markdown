@@ -20,13 +20,17 @@ pub fn select(input: S) S {
             var j = start + 1;
             while (j < input.len) : (j += 1) {
                 if (input[j] != '<' or input.len - j < tag.len + 3) continue;
-                if (input[j + 1] != '/' or !std.ascii.eqlIgnoreCase(input[j + 2 ..][0..tag.len], tag) or input[j + 2 + tag.len] != '>') continue;
+                if (input[j + 1] != '/' or !std.ascii.eqlIgnoreCase(input[j + 2 ..][0..tag.len], tag)) continue;
+                const suffix = j + 2 + tag.len;
+                if (suffix >= input.len or (input[suffix] != '>' and !std.ascii.isWhitespace(input[suffix]))) continue;
+                const close_end = std.mem.findScalarPos(u8, input, suffix, '>') orelse continue;
                 const candidate = input[start + 1 .. j];
                 const score = density(candidate);
                 if (score > best_score and score >= 80) {
                     best = candidate;
                     best_score = score;
                 }
+                j = close_end;
                 break;
             }
             // Skip scanned candidate to bound repeated scans.
@@ -74,4 +78,9 @@ test "select article over surrounding chrome" {
 test "extract ignores commented candidates and quoted delimiters" {
     const body = "This article contains substantial original prose with enough text to exceed the conservative threshold for selection.";
     try std.testing.expectEqualStrings(body, select("<!-- <article>" ++ body ++ body ++ "</article> --><main title='>'>" ++ body ++ "</main>"));
+}
+
+test "extract accepts whitespace before closing tag delimiter" {
+    const body = "This article contains substantial original prose with enough text to exceed the conservative threshold for selection.";
+    try std.testing.expectEqualStrings(body, select("<article>" ++ body ++ "</article   >"));
 }

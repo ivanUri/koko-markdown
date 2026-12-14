@@ -329,7 +329,6 @@ test "complex table detection respects tag and attribute boundaries" {
     try std.testing.expect(hasComplexTable("<table><tr><td><table></table></td></tr></table>"));
 }
 
-
 test "quoted attributes continue after closing quote" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

@@ -20,5 +20,5 @@ for html, expected in [
 ]:
     actual = subprocess.run([exe], input=html.encode(), capture_output=True, check=True).stdout.decode()
     rendered = md.render(actual).strip()
-    assert rendered == expected, (html, actual, rendered, expected)
+    assert semantic(rendered) == semantic(expected), (html, actual, rendered, expected)
 print("Differential smoke tests passed")

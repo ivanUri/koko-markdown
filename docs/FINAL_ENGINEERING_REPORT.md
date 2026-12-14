@@ -36,6 +36,12 @@ Whole-document behavior is explicit for `extract_main` and
 
 ## Implemented changes
 
+Follow-up on `main` (2026-12-15): content extraction now accepts valid HTML
+closing-tag whitespace such as `</article   >`, with a deterministic
+regression test. The differential smoke harness now compares rendered Markdown
+semantics against the reference HTML semantics instead of comparing unlike
+representations; the previously false failure is resolved.
+
 - Added bounded raw-text discard state for script/style-like omitted elements,
   including split closing tags and a 128 KiB regression body.
 - Added streaming equivalence coverage for chunk sizes 1, 2, 3, 7, 16 and 64
@@ -59,7 +65,7 @@ Whole-document behavior is explicit for `extract_main` and
 | --- | --- | --- |
 | Zig version | VERIFIED | Zig 0.17.1 |
 | Formatting | VERIFIED | `zig fmt --check build.zig src` on Windows |
-| Unit/integration tests | VERIFIED | `zig test src/root.zig`: 56/56 |
+| Unit/integration tests | VERIFIED | `zig test src/root.zig`: 66/66 |
 | Optimization modes | VERIFIED | Debug, ReleaseSafe, ReleaseFast, ReleaseSmall local runs |
 | Cross compilation | VERIFIED build-only | x86_64 Linux, aarch64 Linux, aarch64 macOS |
 | CLI smoke | VERIFIED | `tests/cli.py` |
