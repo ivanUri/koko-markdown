@@ -280,16 +280,55 @@ test "all WHATWG legacy named references and attribute ambiguity" {
 
 // Conservative opt-in fallback: preserve the complete source if a complex table is detected.
 pub fn hasComplexTable(input: S) bool {
-    var table = false;
-    var span = false;
-    var i: usize = 0;
-    while (i < input.len) : (i += 1) {
-        if (input[i] == '<' and input.len - i >= 6 and eq(input[i + 1 .. i + 6], "table")) table = true;
-        if (input.len - i >= 7 and (eq(input[i .. i + 7], "rowspan") or eq(input[i .. i + 7], "colspan"))) span = true;
-        if (table and span) return true;
+    var depth: usize = 0;
+    var rest = input;
+    while (std.mem.findScalar(u8, rest, '<')) |start| {
+        rest = rest[start..];
+        if (std.mem.startsWith(u8, rest, "<!--")) {
+            const end = std.mem.find(u8, rest[4..], "-->") orelse break;
+            rest = rest[end + 7 ..];
+            continue;
+        }
+        const end = tagEnd(rest) orelse break;
+        const closing = rest.len > 1 and rest[1] == '/';
+        const body = rest[if (closing) @as(usize, 2) else 1..end];
+        const name = word(body);
+        if (eq(name, "table")) {
+            if (closing) {
+                depth -|= 1;
+            } else {
+                if (depth > 0) return true;
+                depth += 1;
+            }
+        } else if (depth > 0 and !closing and matches(name, &.{ "td", "th" })) {
+            var tail = std.mem.trimStart(u8, body[name.len..], ws);
+            while (tail.len > 0) {
+                const key = word(tail);
+                if (key.len == 0) break;
+                tail = std.mem.trimStart(u8, tail[key.len..], ws);
+                if (eq(key, "rowspan") or eq(key, "colspan")) return true;
+                if (tail.len == 0 or tail[0] != '=') continue;
+                tail = std.mem.trimStart(u8, tail[1..], ws);
+                if (tail.len == 0) break;
+                const quoted = tail[0] == '"' or tail[0] == 39;
+                var i: usize = @intFromBool(quoted);
+                while (i < tail.len and (if (quoted) tail[i] != tail[0] else !std.ascii.isWhitespace(tail[i]))) i += 1;
+                if (quoted and i < tail.len) i += 1;
+                tail = std.mem.trimStart(u8, tail[i..], ws);
+            }
+        }
+        rest = rest[end + 1 ..];
     }
     return false;
 }
+
+test "complex table detection respects tag and attribute boundaries" {
+    try std.testing.expect(!hasComplexTable("<table><tr><td title='rowspan'>colspan</td></tr></table>"));
+    try std.testing.expect(!hasComplexTable("<!-- <table><td rowspan=2> -->"));
+    try std.testing.expect(hasComplexTable("<TABLE><tr><td ROWSPAN='2'>x</td></tr></TABLE>"));
+    try std.testing.expect(hasComplexTable("<table><tr><td><table></table></td></tr></table>"));
+}
+
 
 test "quoted attributes continue after closing quote" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
