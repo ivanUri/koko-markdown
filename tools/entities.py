@@ -10,3 +10,8 @@ with Path("src/entities.zig").open("w") as out:
         escaped = "".join(f"\\x{b:02x}" for b in value.encode())
         out.write(f'    .{{ "{name}", "{escaped}" }},\n')
     out.write("};\n")
+    out.write("pub const legacy_entries = [_]struct { []const u8, []const u8 }{\n")
+    for name, value in sorted((k, v) for k, v in html5.items() if not k.endswith(";")):
+        escaped = "".join(f"\\x{b:02x}" for b in value.encode())
+        out.write(f'    .{{ "{name}", "{escaped}" }},\n')
+    out.write("};\n")

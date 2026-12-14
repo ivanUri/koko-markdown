@@ -26,8 +26,10 @@ The first command using the CLI prints
 Welcome to **Koko**
 ```
 
-The CLI reads stdin by default or accepts a file path. It buffers the input
-(up to 64 MiB) and output. The CLI appends a newline to nonempty output.
+The CLI reads stdin by default or accepts a file path. It uses the incremental
+streaming API by default and appends a newline to nonempty output.
+`--extract-main` and `--preserve-complex-html` explicitly select whole-document
+behavior and are bounded by the 64 MiB input limit.
 
 ## Output options
 
@@ -85,13 +87,15 @@ URI resolver when `base_url` is provided.
 ## Limits
 
 The built-in tokenizer targets well-formed fragments. It handles numeric
-references and all 2,125 semicolon-terminated HTML named references.
+references, all 2,125 semicolon-terminated HTML named references and all 106
+WHATWG legacy semicolonless references with attribute ambiguity checks.
 Nonbreaking spaces from named references are normalized to spaces. The
 nesting limit is 512. It recovers common omitted end tags for paragraphs,
 list items, rows and cells. It does
-not implement HTML5 tree recovery, CSS visibility, JavaScript execution,
-table spans or complete CommonMark escaping. Use an external DOM for complex
-pages. AI mode only filters tags and may discard useful content.
+does not implement HTML5 tree recovery, CSS visibility, JavaScript execution,
+or complete CommonMark escaping. Script/style-like omitted raw text is
+discarded incrementally with a bounded closing-tag candidate. Use an external
+DOM for complex pages. AI mode only filters tags and may discard useful content.
 Output can contain arbitrary link destinations. Treat it as untrusted data.
 
 
@@ -113,7 +117,7 @@ for Markdown escaping. These are independent implementations with different defa
 
 Library callers can set `max_input_bytes` (default 64 MiB), `max_literal_bytes` (default 16 MiB), and opt into `safe_links` to replace destinations with unrecognized explicit schemes. This is not a complete URL sanitizer. Output remains untrusted. The input limit applies to conversion functions, not external DOM events.
 
-Run `python tests/stress.py` for deterministic malformed-fragment smoke testing and `python tools/benchmark.py` after a ReleaseFast build for end-to-end throughput. These are not coverage-guided fuzzing or in-process allocation measurements.
+Run `py -3 tests/stress.py` for deterministic malformed-fragment smoke testing and `py -3 tools/benchmark.py` after a ReleaseFast build for end-to-end throughput. These are not coverage-guided fuzzing or in-process allocation measurements.
 
 CI also checks formatting and Debug, ReleaseSafe, ReleaseFast and ReleaseSmall
 build/test modes on Windows, Linux and macOS. The differential test is an

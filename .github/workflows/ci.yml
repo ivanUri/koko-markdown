@@ -23,6 +23,17 @@ jobs:
       - run: zig build -Doptimize=ReleaseSafe
       - run: zig build test -Doptimize=ReleaseFast
       - run: zig build test -Doptimize=ReleaseSmall
+      - name: C ABI smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          zig cc -Iinclude tests/c_api_smoke.c zig-out/lib/koko_markdown.lib -o c-api-smoke.exe
+          .\c-api-smoke.exe
+      - name: C ABI smoke (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          zig cc -Iinclude tests/c_api_smoke.c zig-out/lib/libkoko_markdown.a -o c-api-smoke
+          ./c-api-smoke
       - run: python tests/cli.py
       - run: python tests/stress.py
       - run: python -m pip install markdownify markdown-it-py

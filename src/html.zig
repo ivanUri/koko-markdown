@@ -30,6 +30,21 @@ pub fn named(key: S) ?S {
     }
     return null;
 }
+
+const LegacyMatch = struct { value: S, name_len: usize };
+
+fn legacyNamed(input: S, attribute: bool, source: S, after_amp: usize) ?LegacyMatch {
+    const entries = &@import("entities.zig").legacy_entries;
+    var best: ?LegacyMatch = null;
+    for (entries) |entry| {
+        if (!std.mem.startsWith(u8, input, entry[0])) continue;
+        const after = after_amp + entry[0].len;
+        if (attribute and after < source.len and (std.ascii.isAlphanumeric(source[after]) or source[after] == '=')) continue;
+        if (best == null or entry[0].len > best.?.name_len) best = .{ .value = entry[1], .name_len = entry[0].len };
+    }
+    return best;
+}
+
 fn decode(a: std.mem.Allocator, s: S, attribute: bool) !S {
     if (std.mem.findScalar(u8, s, '&') == null) return s;
     var out: std.Io.Writer.Allocating = .init(a);
@@ -68,18 +83,9 @@ fn decode(a: std.mem.Allocator, s: S, attribute: bool) !S {
                     }
                 }
             }
-            // Legacy named references without semicolons (conservative subset).
-            var consumed: usize = 0;
-            for ([_]S{ "Aacute", "Agrave", "Atilde", "Ccedil", "Eacute", "Egrave", "Iacute", "Igrave", "Ntilde", "Oacute", "Ograve", "Oslash", "Otilde", "Uacute", "Ugrave", "Yacute", "aacute", "agrave", "atilde", "brvbar", "ccedil", "curren", "divide", "eacute", "egrave", "frac12", "frac14", "frac34", "iacute", "igrave", "iquest", "middot", "ntilde", "oacute", "ograve", "oslash", "otilde", "plusmn", "uacute", "ugrave", "yacute", "AElig", "Acirc", "Aring", "Ecirc", "Icirc", "Ocirc", "THORN", "Ucirc", "acirc", "acute", "aelig", "aring", "cedil", "ecirc", "icirc", "iexcl", "laquo", "micro", "ocirc", "pound", "raquo", "szlig", "thorn", "times", "ucirc", "Auml", "COPY", "Euml", "Iuml", "Ouml", "QUOT", "Uuml", "auml", "cent", "copy", "euml", "iuml", "macr", "nbsp", "ordf", "ordm", "ouml", "para", "quot", "sect", "sup1", "sup2", "sup3", "uuml", "yuml", "AMP", "ETH", "REG", "amp", "deg", "eth", "not", "reg", "shy", "uml", "yen", "GT", "LT", "gt", "lt" }) |key| {
-                if (!std.mem.startsWith(u8, tail, key)) continue;
-                const next = i + 1 + key.len;
-                if (attribute and next < s.len and (std.ascii.isAlphanumeric(s[next]) or s[next] == '=')) continue;
-                try out.writer.writeAll(if (eq(key, "nbsp")) " " else named(key) orelse continue);
-                consumed = key.len + 1;
-                break;
-            }
-            if (consumed != 0) {
-                i += consumed;
+            if (legacyNamed(tail, attribute, s, i + 1)) |match| {
+                try out.writer.writeAll(if (std.mem.eql(u8, match.value, "\xc2\xa0")) " " else match.value);
+                i += match.name_len + 1;
                 continue;
             }
         }
@@ -252,6 +258,24 @@ pub fn parse(r: *md.Renderer, input: S) !void {
 test "legacy numeric references" {
     try std.testing.expectEqual(@as(?u21, 0x20ac), entity("#128"));
     try std.testing.expectEqual(@as(?u21, 0xfffd), entity("#1114112"));
+}
+
+test "all WHATWG legacy named references and attribute ambiguity" {
+    const entries = &@import("entities.zig").legacy_entries;
+    try std.testing.expectEqual(@as(usize, 106), entries.len);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for (entries) |entry| {
+        var input: std.ArrayList(u8) = .empty;
+        defer input.deinit(arena.allocator());
+        try input.appendSlice(arena.allocator(), "&");
+        try input.appendSlice(arena.allocator(), entry[0]);
+        const decoded = try decode(arena.allocator(), input.items, false);
+        const expected = if (std.mem.eql(u8, entry[0], "nbsp")) " " else entry[1];
+        try std.testing.expectEqualStrings(expected, decoded);
+    }
+    const attribute = try decode(arena.allocator(), "x&copy=y", true);
+    try std.testing.expectEqualStrings("x&copy=y", attribute);
 }
 
 // Conservative opt-in fallback: preserve the complete source if a complex table is detected.

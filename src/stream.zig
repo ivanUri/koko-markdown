@@ -5,9 +5,13 @@ const html = @import("html.zig");
 /// Raw text elements are buffered until their closing tag. Limits are explicit.
 pub const Stream = struct {
     const Blocked = enum { none, text, tag, comment, raw };
+    const RawOmit = enum { script, style, iframe, noembed, noframes };
     renderer: md.Renderer,
     parser: html.Parser,
     pending: std.ArrayList(u8) = .empty,
+    raw_omit: ?RawOmit = null,
+    raw_candidate: [64]u8 = undefined,
+    raw_candidate_len: usize = 0,
     total: usize = 0,
     done: bool = false,
     failed: bool = false,
@@ -28,10 +32,17 @@ pub const Stream = struct {
         errdefer s.failed = true;
         if (chunk.len > s.renderer.options.max_input_bytes -| s.total) return error.InputTooLarge;
         s.total += chunk.len;
-        for (chunk) |c| {
+        var offset: usize = 0;
+        while (offset < chunk.len) {
+            if (s.raw_omit != null) {
+                offset += try s.consumeOmitted(chunk[offset..]);
+                continue;
+            }
+            const c = chunk[offset];
             if (s.pending.items.len >= s.max_token) return error.TokenTooLarge;
             try s.pending.append(s.renderer.allocator, c);
             if (s.shouldScan(c)) try s.drain();
+            offset += 1;
         }
         // Flush ordinary text at feed boundaries while retaining incomplete
         // tags, entities and raw-text elements for the next chunk.
@@ -41,11 +52,68 @@ pub const Stream = struct {
         const p = s.pending.items;
         const boundary = safePrefix(p);
         if (boundary == 0) return;
+        const omit = rawOmitOpening(p[0..boundary]);
         try s.parser.consume(&s.renderer, p[0..boundary]);
         const left = p.len - boundary;
-        std.mem.copyForwards(u8, p[0..left], p[boundary..]);
-        s.pending.items.len = left;
-        s.blocked = classifyBlocked(s.pending.items);
+        if (omit) |tag| {
+            // The parser has consumed the opening tag. Discard the raw body
+            // incrementally; only a bounded candidate for the closing tag is
+            // retained, so script/style contents cannot exhaust memory.
+            const rest = p[boundary..][0..left];
+            s.pending.items.len = 0;
+            s.raw_omit = tag;
+            const consumed = try s.consumeOmitted(rest);
+            if (consumed < rest.len) try s.pending.appendSlice(s.renderer.allocator, rest[consumed..]);
+        } else {
+            std.mem.copyForwards(u8, p[0..left], p[boundary..]);
+            s.pending.items.len = left;
+        }
+        s.blocked = if (s.raw_omit != null) .raw else classifyBlocked(s.pending.items);
+    }
+
+    fn consumeOmitted(s: *Stream, bytes: []const u8) !usize {
+        for (bytes, 0..) |byte, i| if (try s.consumeOmittedByte(byte)) return i + 1;
+        return bytes.len;
+    }
+
+    fn consumeOmittedByte(s: *Stream, byte: u8) !bool {
+        const tag = s.raw_omit orelse return false;
+        if (s.raw_candidate_len == s.raw_candidate.len) {
+            s.raw_candidate_len = 0;
+        }
+        s.raw_candidate[s.raw_candidate_len] = byte;
+        s.raw_candidate_len += 1;
+        const candidate = s.raw_candidate[0..s.raw_candidate_len];
+        if (candidate.len == 1) {
+            if (byte != '<') s.raw_candidate_len = 0;
+            return false;
+        }
+        if (candidate.len == 2 and candidate[1] != '/') {
+            s.raw_candidate_len = if (byte == '<') 1 else 0;
+            if (byte == '<') s.raw_candidate[0] = '<';
+            return false;
+        }
+        const name = rawOmitName(tag);
+        if (candidate.len < name.len + 2) return false;
+        if (!std.ascii.eqlIgnoreCase(candidate[2 .. 2 + name.len], name)) {
+            s.raw_candidate_len = if (byte == '<') 1 else 0;
+            if (byte == '<') s.raw_candidate[0] = '<';
+            return false;
+        }
+        if (candidate.len == name.len + 2) return false;
+        const suffix = candidate[name.len + 2 ..];
+        if (byte == '>') {
+            try s.parser.consume(&s.renderer, candidate);
+            s.raw_candidate_len = 0;
+            s.raw_omit = null;
+            return true;
+        }
+        for (suffix) |c| if (!std.ascii.isWhitespace(c)) {
+            s.raw_candidate_len = if (byte == '<') 1 else 0;
+            if (byte == '<') s.raw_candidate[0] = '<';
+            return false;
+        };
+        return false;
     }
 
     fn shouldScan(s: *const Stream, c: u8) bool {
@@ -59,7 +127,11 @@ pub const Stream = struct {
     pub fn finish(s: *Stream) !void {
         if (s.done or s.failed) return error.StreamClosed;
         errdefer s.failed = true;
-        try s.parser.consume(&s.renderer, s.pending.items);
+        if (s.raw_omit != null) {
+            s.pending.items.len = 0;
+            s.raw_candidate_len = 0;
+            s.raw_omit = null;
+        } else try s.parser.consume(&s.renderer, s.pending.items);
         try s.renderer.finish();
         s.done = true;
     }
@@ -114,12 +186,50 @@ fn safePrefix(p: []const u8) usize {
                     break;
                 }
             }
-            if (!found) break;
+            if (!found) {
+                // script/style-like elements are suppressed by the renderer;
+                // once their opening tag is complete, no body bytes need to
+                // remain buffered merely to find the closing tag.
+                if (rawOmitTag(tag) != null) {
+                    i = j + 1;
+                    safe = i;
+                    continue;
+                }
+                break;
+            }
         }
         i = j + 1;
         safe = i;
     }
     return safe;
+}
+
+fn rawOmitName(tag: Stream.RawOmit) []const u8 {
+    return switch (tag) {
+        .script => "script",
+        .style => "style",
+        .iframe => "iframe",
+        .noembed => "noembed",
+        .noframes => "noframes",
+    };
+}
+
+fn rawOmitTag(name: []const u8) ?Stream.RawOmit {
+    if (std.ascii.eqlIgnoreCase(name, "script")) return .script;
+    if (std.ascii.eqlIgnoreCase(name, "style")) return .style;
+    if (std.ascii.eqlIgnoreCase(name, "iframe")) return .iframe;
+    if (std.ascii.eqlIgnoreCase(name, "noembed")) return .noembed;
+    if (std.ascii.eqlIgnoreCase(name, "noframes")) return .noframes;
+    return null;
+}
+
+fn rawOmitOpening(p: []const u8) ?Stream.RawOmit {
+    if (p.len < 3 or p[0] != '<' or p[1] == '/') return null;
+    const end = std.mem.findScalar(u8, p, '>') orelse return null;
+    if (end + 1 != p.len) return null;
+    const body = p[1..end];
+    const name_end = std.mem.findAny(u8, body, " \t\r\n/") orelse body.len;
+    return rawOmitTag(body[0..name_end]);
 }
 
 fn safeTextEnd(p: []const u8, start: usize, end: usize) usize {
@@ -249,4 +359,40 @@ test "stream chunking preserves numeric punctuation lookahead" {
         try stream.finish();
         try std.testing.expectEqualStrings(expected, out.written());
     }
+}
+
+test "streaming matches one-shot across practical chunk sizes" {
+    const input = "<h1>A &amp; B</h1><p>text <a href='x'>link</a></p><script>ignored <tag> and &amp;</script><style>ignored</style><textarea>A &amp; B</textarea><title>T</title><xmp>x < y</xmp><ul><li>one<li>two</ul>";
+    const expected = try md.convert(std.testing.allocator, input, .{});
+    defer std.testing.allocator.free(expected);
+    for ([_]usize{ 1, 2, 3, 7, 16, 64 }) |chunk_size| {
+        var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer out.deinit();
+        var stream = try Stream.init(std.testing.allocator, &out.writer, .{});
+        defer stream.deinit();
+        var offset: usize = 0;
+        while (offset < input.len) {
+            const end = @min(input.len, offset + chunk_size);
+            try stream.feed(input[offset..end]);
+            offset = end;
+        }
+        try stream.finish();
+        try std.testing.expectEqualStrings(expected, out.written());
+    }
+}
+
+test "stream discards large omitted raw text without token buffering" {
+    var body: [128 * 1024]u8 = undefined;
+    @memset(&body, 'x');
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var stream = try Stream.init(std.testing.allocator, &out.writer, .{});
+    defer stream.deinit();
+    stream.max_token = 32;
+    try stream.feed("<script>");
+    try stream.feed(&body);
+    try stream.feed("</scr");
+    try stream.feed("ipt><p>kept</p>");
+    try stream.finish();
+    try std.testing.expectEqualStrings("kept", out.written());
 }

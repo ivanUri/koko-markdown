@@ -18,6 +18,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     b.installArtifact(exe);
+    b.installFile("include/koko_markdown.h", "include/koko_markdown.h");
     const abi_module = b.createModule(.{ .root_source_file = b.path("src/c_api.zig"), .target = target, .optimize = optimize });
     const lib = b.addLibrary(.{ .name = "koko_markdown", .linkage = .static, .root_module = abi_module });
     b.installArtifact(lib);

@@ -127,6 +127,37 @@ pub const Renderer = struct {
         try r.flush();
         try r.writer.writeAll(s);
     }
+
+    fn hexDigit(c: u8) ?u8 {
+        if (std.ascii.isDigit(c)) return c - '0';
+        if (c >= 'a' and c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' and c <= 'F') return c - 'A' + 10;
+        return null;
+    }
+
+    fn allowedLinkScheme(value: S) bool {
+        const colon = std.mem.findScalar(u8, value, ':') orelse return true;
+        if (colon == 0) return true;
+        var scheme: [64]u8 = undefined;
+        if (colon > scheme.len) return false;
+        var len: usize = 0;
+        var i: usize = 0;
+        while (i < colon) : (i += 1) {
+            const c = value[i];
+            if (c <= 0x20 or c == 0x7f) return false;
+            if (c == '%') {
+                if (i + 2 >= colon) return false;
+                const hi = hexDigit(value[i + 1]) orelse return false;
+                const lo = hexDigit(value[i + 2]) orelse return false;
+                scheme[len] = (hi << 4) | lo;
+                i += 2;
+            } else scheme[len] = c;
+            len += 1;
+        }
+        return std.ascii.eqlIgnoreCase(scheme[0..len], "http") or
+            std.ascii.eqlIgnoreCase(scheme[0..len], "https") or
+            std.ascii.eqlIgnoreCase(scheme[0..len], "mailto");
+    }
     fn find(r: *Renderer, t: Tag) ?*Level {
         var i = r.stack.items.len;
         while (i > 0) {
@@ -173,11 +204,7 @@ pub const Renderer = struct {
             } else |_| {}
         }
         if (r.options.safe_links) {
-            const colon = std.mem.findScalar(u8, value, ':');
-            if (colon) |i| {
-                const scheme = value[0..i];
-                if (!std.ascii.eqlIgnoreCase(scheme, "http") and !std.ascii.eqlIgnoreCase(scheme, "https") and !std.ascii.eqlIgnoreCase(scheme, "mailto")) value = "#";
-            }
+            if (!allowedLinkScheme(value)) value = "#";
         }
         try r.writer.writeAll("](");
         for (value) |c| switch (c) {
@@ -618,6 +645,8 @@ test "resource limits" {
 }
 test "optional link scheme policy" {
     try check("<a href='javascript:alert(1)'>x</a>", "[x](#)", .{ .safe_links = true });
+    try check("<a href='java%73cript:alert(1)'>x</a>", "[x](#)", .{ .safe_links = true });
+    try check("<a href='HTTPS://example.org/x'>x</a>", "[x](HTTPS://example.org/x)", .{ .safe_links = true });
 }
 
 test "quoted paragraphs stay in one quote" {

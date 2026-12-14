@@ -8,9 +8,10 @@
 Koko uses its own event renderer and fragment tokenizer. It does not claim full
 HTML5 tree construction or byte-identical output to another converter. Row spans
 and adoption agency recovery remain unsupported. The incremental stream adapter
-preserves incomplete tags, entities and raw-text elements across chunks; it is
-still not a browser-equivalent tokenizer. External DOM parsers can drive the
-renderer directly.
+preserves incomplete tags, entities and RCDATA/raw-text boundaries across
+chunks. Script/style-like omitted raw text is discarded without buffering the
+complete body, but the adapter is still not a browser-equivalent tokenizer.
+External DOM parsers can drive the renderer directly.
 
 Validation should compare rendered semantics, not just Markdown spelling. Run the unit tests, CLI tests and stress corpus before publishing a release.
 
