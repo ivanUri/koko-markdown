@@ -4,12 +4,14 @@ const html = @import("html.zig");
 /// Incremental fragment conversion. Buffers only unfinished lexical units.
 /// Raw text elements are buffered until their closing tag. Limits are explicit.
 pub const Stream = struct {
+    const Blocked = enum { none, text, tag, comment, raw };
     renderer: md.Renderer,
     parser: html.Parser,
     pending: std.ArrayList(u8) = .empty,
     total: usize = 0,
     done: bool = false,
     failed: bool = false,
+    blocked: Blocked = .none,
     max_token: usize = 16 * 1024 * 1024,
     pub fn init(a: std.mem.Allocator, w: *std.Io.Writer, options: md.Options) !Stream {
         if (options.extract_main or options.preserve_complex_html) return error.RequiresWholeDocument;
@@ -29,12 +31,11 @@ pub const Stream = struct {
         for (chunk) |c| {
             if (s.pending.items.len >= s.max_token) return error.TokenTooLarge;
             try s.pending.append(s.renderer.allocator, c);
-            // A complete tag is a safe boundary only outside raw-text elements.
-            if (c == '>' or s.pending.items.len == s.max_token) try s.drain();
+            if (s.shouldScan(c)) try s.drain();
         }
         // Flush ordinary text at feed boundaries while retaining incomplete
         // tags, entities and raw-text elements for the next chunk.
-        try s.drain();
+        if (s.blocked == .none or chunkContainsTerminator(chunk, s.blocked)) try s.drain();
     }
     fn drain(s: *Stream) !void {
         const p = s.pending.items;
@@ -44,6 +45,16 @@ pub const Stream = struct {
         const left = p.len - boundary;
         std.mem.copyForwards(u8, p[0..left], p[boundary..]);
         s.pending.items.len = left;
+        s.blocked = classifyBlocked(s.pending.items);
+    }
+
+    fn shouldScan(s: *const Stream, c: u8) bool {
+        return switch (s.blocked) {
+            .none, .tag => c == '>' or s.pending.items.len == s.max_token,
+            .text => (!std.ascii.isDigit(c) and c != '.' and c != ')') or s.pending.items.len == s.max_token,
+            .comment => c == '>' or s.pending.items.len == s.max_token,
+            .raw => (c == '/' and s.pending.items.len >= 2 and s.pending.items[s.pending.items.len - 2] == '<') or s.pending.items.len == s.max_token,
+        };
     }
     pub fn finish(s: *Stream) !void {
         if (s.done or s.failed) return error.StreamClosed;
@@ -122,7 +133,61 @@ fn safeTextEnd(p: []const u8, start: usize, end: usize) usize {
         const tail = p[at + 1 .. end];
         if (tail.len <= 34 and (tail.len == 0 or (tail[0] == '#' or std.ascii.isAlphabetic(tail[0])))) return at;
     }
+    // Renderer.text needs one byte of look-ahead before escaping a numeric
+    // ordered-list marker. Retain a trailing line-start digit run so a later
+    // chunk containing ".", ")" or ordinary text cannot change the output.
+    var digits = end;
+    while (digits > start and std.ascii.isDigit(p[digits - 1])) : (digits -= 1) {}
+    if (digits == start and digits != end) return start;
+    if (end > start and (p[end - 1] == '.' or p[end - 1] == ')')) {
+        var marker = end - 1;
+        while (marker > start and std.ascii.isDigit(p[marker - 1])) : (marker -= 1) {}
+        if (marker == start and marker != end - 1) return start;
+    }
     return end;
+}
+
+fn chunkContainsTerminator(chunk: []const u8, blocked: Stream.Blocked) bool {
+    return switch (blocked) {
+        .none => true,
+        .text => {
+            for (chunk) |c| {
+                if (!std.ascii.isDigit(c) and c != '.' and c != ')') return true;
+            }
+            return false;
+        },
+        .tag => std.mem.findScalar(u8, chunk, '>') != null,
+        .comment => std.mem.indexOf(u8, chunk, "-->") != null,
+        .raw => std.mem.indexOf(u8, chunk, "</") != null,
+    };
+}
+
+fn classifyBlocked(p: []const u8) Stream.Blocked {
+    if (p.len == 0) return .none;
+    var digit_end: usize = 0;
+    while (digit_end < p.len and std.ascii.isDigit(p[digit_end])) : (digit_end += 1) {}
+    if (p[0] != '<') {
+        if (digit_end == p.len or (digit_end > 0 and digit_end + 1 == p.len and (p[digit_end] == '.' or p[digit_end] == ')'))) return .text;
+        return .none;
+    }
+    if (std.mem.startsWith(u8, p, "<!--") and std.mem.indexOf(u8, p[4..], "-->") == null) return .comment;
+    const end = std.mem.findScalar(u8, p, '>') orelse return .tag;
+    const body = p[1..end];
+    const name_end = std.mem.findAny(u8, body, " \t\r\n/") orelse body.len;
+    const name = body[0..name_end];
+    for ([_][]const u8{ "script", "style", "xmp", "iframe", "noembed", "noframes", "textarea", "title" }) |raw| {
+        if (!std.ascii.eqlIgnoreCase(name, raw)) continue;
+        var k = end + 1;
+        while (k < p.len) : (k += 1) {
+            if (p[k] != '<' or k + 2 >= p.len or p[k + 1] != '/') continue;
+            if (p.len - (k + 2) < raw.len) break;
+            if (!std.ascii.eqlIgnoreCase(p[k + 2 .. k + 2 + raw.len], raw)) continue;
+            const after = k + 2 + raw.len;
+            if (after < p.len and (p[after] == '>' or std.ascii.isWhitespace(p[after]))) return .none;
+        }
+        return .raw;
+    }
+    return .none;
 }
 test "all two chunk boundaries" {
     const a = std.testing.allocator;
@@ -161,11 +226,27 @@ test "stream flushes large plain text and preserves split entities" {
     var stream = try Stream.init(std.testing.allocator, &out.writer, .{});
     defer stream.deinit();
     stream.max_token = 8;
-    try stream.feed("1234567890");
-    try std.testing.expectEqualStrings("1234567890", out.written());
+    try stream.feed("abcdefghij");
+    try std.testing.expectEqualStrings("abcdefghij", out.written());
     try stream.feed("A &am");
-    try std.testing.expectEqualStrings("1234567890A", out.written());
+    try std.testing.expectEqualStrings("abcdefghijA", out.written());
     try stream.feed("p; B");
     try stream.finish();
-    try std.testing.expectEqualStrings("1234567890A & B", out.written());
+    try std.testing.expectEqualStrings("abcdefghijA & B", out.written());
+}
+
+test "stream chunking preserves numeric punctuation lookahead" {
+    const input = "123.abc";
+    const expected = try md.convert(std.testing.allocator, input, .{});
+    defer std.testing.allocator.free(expected);
+    for (0..input.len + 1) |split| {
+        var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer out.deinit();
+        var stream = try Stream.init(std.testing.allocator, &out.writer, .{});
+        defer stream.deinit();
+        try stream.feed(input[0..split]);
+        try stream.feed(input[split..]);
+        try stream.finish();
+        try std.testing.expectEqualStrings(expected, out.written());
+    }
 }
