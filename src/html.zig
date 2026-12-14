@@ -80,9 +80,9 @@ fn attrs(a: std.mem.Allocator, raw: S) !md.Attributes {
         const start: usize = @intFromBool(q);
         var end = start;
         while (end < s.len and (if (q) s[end] != s[0] else !std.ascii.isWhitespace(s[end]))) end += 1;
-        const recognized = matches(k, &.{ "type", "aria-hidden", "align", "href", "src", "alt", "class", "start" });
+        const recognized = matches(k, &.{ "type", "aria-hidden", "align", "href", "src", "alt", "class", "start", "colspan", "role" });
         const v = if (recognized) try decode(a, s[start..end]) else "";
-        if (eq(k, "type")) res.checkbox = eq(v, "checkbox") else if (eq(k, "aria-hidden")) res.aria_hidden = eq(v, "true") else if (eq(k, "align")) res.alignment = if (eq(v, "right")) .right else if (eq(v, "center")) .center else if (eq(v, "left")) .left else .none else if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
+        if (eq(k, "type")) res.checkbox = eq(v, "checkbox") else if (eq(k, "aria-hidden")) res.aria_hidden = eq(v, "true") else if (eq(k, "align")) res.alignment = if (eq(v, "right")) .right else if (eq(v, "center")) .center else if (eq(v, "left")) .left else .none else if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "role")) res.role = v else if (eq(k, "colspan")) res.colspan = std.fmt.parseInt(usize, v, 10) catch 1 else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
         s = std.mem.trimStart(u8, s[@min(s.len, end + start)..], ws);
     }
     return res;

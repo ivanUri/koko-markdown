@@ -16,7 +16,7 @@ pub const Options = struct {
     skip: ?*const fn (S) bool = null,
 };
 pub const Alignment = enum { none, left, right, center };
-pub const Attributes = struct { alignment: Alignment = .none, checked: bool = false, checkbox: bool = false, hidden: bool = false, aria_hidden: bool = false, href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
+pub const Attributes = struct { colspan: usize = 1, role: S = "",  alignment: Alignment = .none, checked: bool = false, checkbox: bool = false, hidden: bool = false, aria_hidden: bool = false, href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
 const Tag = enum {
     input,
     h1,
@@ -66,7 +66,7 @@ const Tag = enum {
         return .other;
     }
 };
-const Level = struct { tag: Tag, next: usize = 1, href: ?[]u8 = null, columns: std.ArrayList(Alignment) = .empty, first: bool = true };
+const Level = struct { colspan: usize = 1, tag: Tag, next: usize = 1, href: ?[]u8 = null, columns: std.ArrayList(Alignment) = .empty, first: bool = true };
 /// One renderer per document. DOM callers supply already decoded text and balanced events.
 pub const Renderer = struct {
     allocator: Allocator,
@@ -184,9 +184,9 @@ pub const Renderer = struct {
     pub fn open(r: *Renderer, name: S, a: Attributes) !void {
         const tag = Tag.from(name);
         if (r.stack.items.len >= r.options.max_depth) return error.NestingTooDeep;
-        try r.stack.append(r.allocator, .{ .tag = tag, .next = a.start });
+        try r.stack.append(r.allocator, .{ .tag = tag, .next = a.start, .colspan = @max(1, @min(a.colspan, 256)) });
         if (r.suppressed > 0 or a.hidden or tag == .script or tag == .style or tag == .head or tag == .template or tag == .noscript or
-            (r.options.mode == .ai and (a.aria_hidden or tag == .nav or tag == .footer or tag == .aside)) or (if (r.options.skip) |skip| skip(name) else false))
+            (r.options.mode == .ai and (a.aria_hidden or tag == .nav or tag == .footer or tag == .aside or std.ascii.eqlIgnoreCase(a.role, "navigation") or std.ascii.eqlIgnoreCase(a.role, "banner") or std.ascii.eqlIgnoreCase(a.role, "contentinfo") or std.ascii.eqlIgnoreCase(a.role, "complementary") or std.ascii.eqlIgnoreCase(a.role, "search"))) or (if (r.options.skip) |skip| skip(name) else false))
         {
             r.suppressed += 1;
             return;
@@ -291,7 +291,9 @@ pub const Renderer = struct {
                 try r.put("|");
             },
             .td, .th => {
-                if (r.find(.tr)) |row| try row.columns.append(r.allocator, a.alignment);
+                if (r.find(.tr)) |row| {
+                    for (0..@max(1, @min(a.colspan, 256))) |_| try row.columns.append(r.allocator, a.alignment);
+                }
                 r.space = true;
             },
             else => {},
@@ -376,7 +378,10 @@ pub const Renderer = struct {
                 r.quotes -= 1;
                 r.line(2);
             },
-            .td, .th => try r.put(" |"),
+            .td, .th => {
+                try r.put(" |");
+                for (1..l.colspan) |_| try r.put("  |");
+            },
             .tr => {
                 if (r.find(.table)) |table| if (table.first) {
                     table.first = false;
@@ -578,4 +583,12 @@ test "empty inline code" {
 }
 test "configurable depth" {
     try std.testing.expectError(error.NestingTooDeep, convert(std.testing.allocator, "<div><div>x", .{ .max_depth = 1 }));
+}
+
+test "colspan expands to empty GFM cells" {
+    try check("<table><tr><th colspan=2>A</th></tr><tr><td>B</td><td>C</td></tr></table>", "| A |  |\n| --- | --- |\n| B | C |", .{});
+}
+test "AI skips semantic navigation roles" {
+    try check("<div role='navigation'>Menu</div><main>Article</main>", "Article", .{ .mode = .ai });
+    try check("<div role='navigation'>Menu</div><main>Article</main>", "Menu\n\nArticle", .{});
 }

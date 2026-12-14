@@ -5,6 +5,8 @@
 - [GFM](https://github.github.com/gfm/): tables and task lists.
 - [WHATWG HTML](https://html.spec.whatwg.org/multipage/parsing.html): tokenizer states and numeric character reference replacements.
 
-Koko uses its own event renderer and fragment tokenizer. It does not claim full HTML5 tree construction or byte-identical output to another converter. Complex table spans, adoption agency recovery, and incremental byte-stream tokenization remain unsupported. External DOM parsers can drive the renderer directly.
+Koko uses its own event renderer and fragment tokenizer. It does not claim full HTML5 tree construction or byte-identical output to another converter. Row spans, adoption agency recovery, and incremental byte-stream tokenization remain unsupported. External DOM parsers can drive the renderer directly.
 
 Validation should compare rendered semantics, not just Markdown spelling. Run the unit tests, CLI tests and stress corpus before publishing a release.
+
+Column spans are flattened into one content cell followed by empty cells (bounded to 256 columns per span). GFM cannot represent merged cells natively. AI mode also filters common landmark roles; this is not a full article extraction algorithm.
