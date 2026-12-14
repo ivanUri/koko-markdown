@@ -183,7 +183,7 @@ pub const Renderer = struct {
             const ordered = r.line_digits and (c == '.' or c == ')') and (i + 1 == s.len or std.ascii.isWhitespace(s[i + 1]));
             r.line_digits = (bol or r.line_digits) and std.ascii.isDigit(c);
             try r.flush();
-            if (ordered or c == '!' or c == '~' or (bol and c == '=') or std.mem.findScalar(u8, "\\`*_[]<>|", c) != null or (bol and std.mem.findScalar(u8, "#+-", c) != null)) try r.writer.writeByte('\\');
+            if (ordered or c == '!' or c == '~' or (bol and c == '=') or std.mem.findScalar(u8, "\\`*_[]<>|", c) != null or c == '#' or (bol and std.mem.findScalar(u8, "+-", c) != null)) try r.writer.writeByte('\\');
             try r.writer.writeByte(c);
         }
     }
@@ -721,4 +721,9 @@ test "safe link scheme distinguishes relative path colons" {
     try std.testing.expect(Renderer.allowedLinkScheme("./path:part"));
     try std.testing.expect(!Renderer.allowedLinkScheme(":invalid"));
     try std.testing.expect(!Renderer.allowedLinkScheme("javascript:alert(1)"));
+}
+
+test "ATX heading preserves literal trailing hashes" {
+    try check("<h1>Title #</h1>", "# Title \\#", .{});
+    try check("<h2>Title ###</h2>", "## Title \\#\\#\\#", .{});
 }
