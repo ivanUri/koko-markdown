@@ -216,11 +216,11 @@ pub const Parser = struct {
                     };
                     s = s[close_pos + 2 ..];
                     if (s.len > name.len and eq(s[0..name.len], name) and (s[name.len] == '>' or std.ascii.isWhitespace(s[name.len]))) {
-                        content_end = raw.len - s.len - 2;
                         const j = std.mem.findScalar(u8, s, '>') orelse {
                             s = s[s.len..];
                             break;
                         };
+                        content_end = raw.len - s.len - 2;
                         s = s[j + 1 ..];
                         break;
                     }
