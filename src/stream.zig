@@ -121,7 +121,7 @@ pub const Stream = struct {
             .none, .tag => c == '>' or s.pending.items.len == s.max_token,
             .text => (!std.ascii.isDigit(c) and c != '.' and c != ')') or s.pending.items.len == s.max_token,
             .comment => c == '>' or s.pending.items.len == s.max_token,
-            .raw => (c == '/' and s.pending.items.len >= 2 and s.pending.items[s.pending.items.len - 2] == '<') or s.pending.items.len == s.max_token,
+            .raw => c == '>' or s.pending.items.len == s.max_token,
         };
     }
     pub fn finish(s: *Stream) !void {
@@ -190,11 +190,7 @@ fn safePrefix(p: []const u8) usize {
                 // script/style-like elements are suppressed by the renderer;
                 // once their opening tag is complete, no body bytes need to
                 // remain buffered merely to find the closing tag.
-                if (rawOmitTag(tag) != null) {
-                    i = j + 1;
-                    safe = i;
-                    continue;
-                }
+                if (rawOmitTag(tag) != null) return j + 1;
                 break;
             }
         }
@@ -395,4 +391,15 @@ test "stream discards large omitted raw text without token buffering" {
     try stream.feed("ipt><p>kept</p>");
     try stream.finish();
     try std.testing.expectEqualStrings("kept", out.written());
+}
+
+test "raw close is emitted at the closing delimiter" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var stream = try Stream.init(std.testing.allocator, &out.writer, .{});
+    defer stream.deinit();
+    try stream.feed("<textarea>hello</textarea");
+    try stream.feed(">");
+    try std.testing.expectEqualStrings("hello", out.written());
+    try stream.finish();
 }
