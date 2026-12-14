@@ -19,3 +19,5 @@ jobs:
       - run: zig build -Doptimize=ReleaseSafe
       - run: python tests/cli.py
       - run: python tests/stress.py
+      - run: python -m pip install markdownify markdown-it-py
+      - run: python tests/differential.py

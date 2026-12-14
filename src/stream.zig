@@ -62,6 +62,7 @@ fn safePrefix(p: []const u8) usize {
             safe = i;
             continue;
         }
+        if (!std.ascii.isAlphabetic(p[i+1]) and p[i+1] != '/' and p[i+1] != '!' and p[i+1] != '?') { i += 1; continue; }
         var j = i+1;
         var quote: u8 = 0;
         while (j < p.len) : (j += 1) {
@@ -77,15 +78,17 @@ fn safePrefix(p: []const u8) usize {
             if (body.len >= tag.len and std.ascii.eqlIgnoreCase(body[0..tag.len], tag) and (body.len == tag.len or std.ascii.isWhitespace(body[tag.len]))) { raw = tag; break; }
         }
         if (raw) |tag| {
+            var found = false;
             var k = j+1;
             while (k < p.len) : (k += 1) {
                 if (p.len-k < tag.len+3) break;
-                if (p[k] == '<' and p[k+1] == '/' and std.ascii.eqlIgnoreCase(p[k+2..][0..tag.len], tag) and p[k+2+tag.len] == '>') {
-                    j = k+2+tag.len;
+                if (p[k] == '<' and p[k+1] == '/' and std.ascii.eqlIgnoreCase(p[k+2..][0..tag.len], tag) and (p[k+2+tag.len] == '>' or std.ascii.isWhitespace(p[k+2+tag.len]))) {
+                    j = std.mem.findScalarPos(u8, p, k+2+tag.len, '>') orelse break;
+                    found = true;
                     break;
                 }
-            } else break;
-            if (j < k) break;
+            }
+            if (!found) break;
         }
         i = j+1;
         safe = i;
@@ -107,4 +110,18 @@ test "all two chunk boundaries" {
         try stream.finish();
         try std.testing.expectEqualStrings(expected, out.written());
     }
+}
+
+test "raw text remains buffered until complete close" {
+    try std.testing.expectEqual(@as(usize, 0), safePrefix("<textarea>a > b"));
+    try std.testing.expectEqual(@as(usize, 24), safePrefix("<textarea>a>b</textarea>"));
+}
+test "stream emits completed tags before finish" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var stream = try Stream.init(std.testing.allocator, &out.writer, .{});
+    defer stream.deinit();
+    try stream.feed("<p>Hello</p>");
+    try std.testing.expectEqualStrings("Hello", out.written());
+    try stream.finish();
 }

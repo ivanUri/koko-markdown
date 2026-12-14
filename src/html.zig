@@ -53,13 +53,28 @@ fn decode(a: std.mem.Allocator, s: S, attribute: bool) !S {
                     continue;
                 }
             }
+            if (tail.len > 1 and tail[0] == '#') {
+                const hex = tail.len > 2 and (tail[1] == 'x' or tail[1] == 'X');
+                const first: usize = if (hex) 2 else 1;
+                var end = first;
+                while (end < tail.len and (if (hex) (std.ascii.isDigit(tail[end]) or (std.ascii.toLower(tail[end]) >= 'a' and std.ascii.toLower(tail[end]) <= 'f')) else std.ascii.isDigit(tail[end]))) end += 1;
+                if (end > first) {
+                    if (entity(tail[0..end])) |cp| {
+                        var buf: [4]u8 = undefined;
+                        const n = try std.unicode.utf8Encode(cp, &buf);
+                        try out.writer.writeAll(if (cp == 0xa0) " " else buf[0..n]);
+                        i += end + 1;
+                        continue;
+                    }
+                }
+            }
             // Legacy named references without semicolons (conservative subset).
             var consumed: usize = 0;
-            for ([_]S{ "quot", "nbsp", "amp", "lt", "gt", "copy", "reg" }) |key| {
+            for ([_]S{ "Aacute", "Agrave", "Atilde", "Ccedil", "Eacute", "Egrave", "Iacute", "Igrave", "Ntilde", "Oacute", "Ograve", "Oslash", "Otilde", "Uacute", "Ugrave", "Yacute", "aacute", "agrave", "atilde", "brvbar", "ccedil", "curren", "divide", "eacute", "egrave", "frac12", "frac14", "frac34", "iacute", "igrave", "iquest", "middot", "ntilde", "oacute", "ograve", "oslash", "otilde", "plusmn", "uacute", "ugrave", "yacute", "AElig", "Acirc", "Aring", "Ecirc", "Icirc", "Ocirc", "THORN", "Ucirc", "acirc", "acute", "aelig", "aring", "cedil", "ecirc", "icirc", "iexcl", "laquo", "micro", "ocirc", "pound", "raquo", "szlig", "thorn", "times", "ucirc", "Auml", "COPY", "Euml", "Iuml", "Ouml", "QUOT", "Uuml", "auml", "cent", "copy", "euml", "iuml", "macr", "nbsp", "ordf", "ordm", "ouml", "para", "quot", "sect", "sup1", "sup2", "sup3", "uuml", "yuml", "AMP", "ETH", "REG", "amp", "deg", "eth", "not", "reg", "shy", "uml", "yen", "GT", "LT", "gt", "lt" }) |key| {
                 if (!std.mem.startsWith(u8, tail, key)) continue;
                 const next = i + 1 + key.len;
                 if (attribute and next < s.len and (std.ascii.isAlphanumeric(s[next]) or s[next] == '=')) continue;
-                try out.writer.writeAll(if (eq(key, "nbsp")) " " else named(key).?);
+                try out.writer.writeAll(if (eq(key, "nbsp")) " " else named(key) orelse continue);
                 consumed = key.len + 1;
                 break;
             }
