@@ -110,5 +110,7 @@ complete.
 
 ## Commits
 
-The implementation and report commit hashes will be added after the final
-local gates and GitHub Actions run for this batch.
+- Implementation: `afe2c8f` (`feat(markdown): harden streaming and FFI boundaries`).
+- This report is delivered in the documentation follow-up commit immediately
+  after the implementation commit; the final GitHub commit list is recorded in
+  the release handoff.
