@@ -48,7 +48,7 @@ fn decode(a: std.mem.Allocator, s: S) !S {
                 if (entity(key)) |cp| {
                     var buf: [4]u8 = undefined;
                     const n = try std.unicode.utf8Encode(cp, &buf);
-                    try out.writer.writeAll(buf[0..n]);
+                    try out.writer.writeAll(if (cp == 0xa0) " " else buf[0..n]);
                     i += end + 2;
                     continue;
                 }

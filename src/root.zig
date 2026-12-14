@@ -11,6 +11,7 @@ pub const Options = struct {
     max_input_bytes: usize = 64 * 1024 * 1024,
     max_literal_bytes: usize = 16 * 1024 * 1024,
     safe_links: bool = false,
+    max_depth: usize = 512,
     base_url: ?S = null,
     skip: ?*const fn (S) bool = null,
 };
@@ -101,7 +102,15 @@ pub const Renderer = struct {
     }
     fn flush(r: *Renderer) !void {
         if (r.started) {
-            if (r.pending > 0) try r.writer.splatByteAll('\n', r.pending) else if (r.space) try r.writer.writeByte(' ');
+            if (r.pending > 0) {
+                for (0..r.pending) |i| {
+                    try r.writer.writeByte('\n');
+                    if (i + 1 < r.pending and r.quotes > 0) {
+                        for (0..r.quotes - 1) |_| try r.writer.writeAll("> ");
+                        try r.writer.writeByte('>');
+                    }
+                }
+            } else if (r.space) try r.writer.writeByte(' ');
         }
         if (!r.started or r.pending > 0) for (0..r.quotes) |_| try r.writer.writeAll("> ");
         r.started = true;
@@ -174,7 +183,7 @@ pub const Renderer = struct {
     }
     pub fn open(r: *Renderer, name: S, a: Attributes) !void {
         const tag = Tag.from(name);
-        if (r.stack.items.len >= 512) return error.NestingTooDeep;
+        if (r.stack.items.len >= r.options.max_depth) return error.NestingTooDeep;
         try r.stack.append(r.allocator, .{ .tag = tag, .next = a.start });
         if (r.suppressed > 0 or a.hidden or tag == .script or tag == .style or tag == .head or tag == .template or tag == .noscript or
             (r.options.mode == .ai and (a.aria_hidden or tag == .nav or tag == .footer or tag == .aside)) or (if (r.options.skip) |skip| skip(name) else false))
@@ -183,7 +192,7 @@ pub const Renderer = struct {
             return;
         }
         if (r.literal != null) {
-            if (tag == .code) {
+            if (tag == .code and r.literal == .pre) {
                 var classes = std.mem.tokenizeAny(u8, a.class, " \t\r\n");
                 while (classes.next()) |class| {
                     if (!std.mem.startsWith(u8, class, "language-")) continue;
@@ -297,6 +306,7 @@ pub const Renderer = struct {
     }
     fn emitCode(r: *Renderer, t: Tag) !void {
         const s = r.content.written();
+        if (t == .code and s.len == 0) return;
         var n: usize = if (t == .pre) 3 else 1;
         var run: usize = 0;
         for (s) |c| {
@@ -348,7 +358,8 @@ pub const Renderer = struct {
             return;
         }
         const trailing = r.space;
-        r.space = false;
+        const inline_close = switch (l.tag) { .b, .strong, .em, .i, .del, .s, .strike, .a => true, else => false };
+        if (inline_close) r.space = false;
         switch (l.tag) {
             .b, .strong => try r.put("**"),
             .em, .i => try r.put("*"),
@@ -390,7 +401,7 @@ pub const Renderer = struct {
             .table, .h3, .h4, .h5, .h6, .p, .div, .article, .section, .main, .header, .footer, .nav, .aside => if (r.lists == 0 and r.find(.tr) == null) r.line(2),
             else => {},
         }
-        if (r.pending == 0) r.space = trailing;
+        if (r.pending == 0 and inline_close) r.space = trailing;
     }
     pub fn finish(r: *Renderer) !void {
         while (r.stack.items.len > 0) try r.close();
@@ -554,4 +565,17 @@ test "resource limits" {
 }
 test "optional link scheme policy" {
     try check("<a href='javascript:alert(1)'>x</a>", "[x](#)", .{ .safe_links = true });
+}
+
+test "quoted paragraphs stay in one quote" {
+    try check("<blockquote><p>A</p><p>B</p></blockquote>", "> A\n>\n> B", .{});
+}
+test "checkbox trailing space survives void close" {
+    try check("<ul><li><input type=checkbox>Done</li></ul>", "- [ ] Done", .{});
+}
+test "empty inline code" {
+    try check("a<code></code>b", "ab", .{});
+}
+test "configurable depth" {
+    try std.testing.expectError(error.NestingTooDeep, convert(std.testing.allocator, "<div><div>x", .{ .max_depth = 1 }));
 }
