@@ -345,7 +345,9 @@ pub const Renderer = struct {
                     table.cursor +|= width;
                 }
                 if (r.find(.tr)) |row| {
-                    for (0..@max(1, @min(a.colspan, 256))) |_| try row.columns.append(r.allocator, a.alignment);
+                    const width = @max(1, @min(a.colspan, 256));
+                    if (width > 256 -| row.columns.items.len) return error.TableTooWide;
+                    for (0..width) |_| try row.columns.append(r.allocator, a.alignment);
                 }
                 r.space = true;
             },
@@ -364,7 +366,10 @@ pub const Renderer = struct {
             const spans = table.spans orelse return;
             while (table.cursor < spans.len and spans[table.cursor] > 0) {
                 table.cursor += 1;
-                if (r.find(.tr)) |row| try row.columns.append(r.allocator, .none);
+                if (r.find(.tr)) |row| {
+                    if (row.columns.items.len >= 256) return error.TableTooWide;
+                    try row.columns.append(r.allocator, .none);
+                }
                 try r.put("  |");
             }
         }
@@ -705,4 +710,8 @@ test {
 pub const Stream = @import("stream.zig").Stream;
 test {
     _ = @import("stream.zig");
+}
+
+test "table width is bounded" {
+    try std.testing.expectError(error.TableTooWide, convert(std.testing.allocator, "<table><tr><td colspan=256>a</td><td>b</td></tr></table>", .{}));
 }
