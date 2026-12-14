@@ -80,9 +80,9 @@ fn attrs(a: std.mem.Allocator, raw: S) !md.Attributes {
         const start: usize = @intFromBool(q);
         var end = start;
         while (end < s.len and (if (q) s[end] != s[0] else !std.ascii.isWhitespace(s[end]))) end += 1;
-        const recognized = matches(k, &.{ "type", "aria-hidden", "align", "href", "src", "alt", "class", "start", "colspan", "role" });
+        const recognized = matches(k, &.{ "type", "aria-hidden", "align", "href", "src", "alt", "class", "start", "colspan", "rowspan", "role" });
         const v = if (recognized) try decode(a, s[start..end]) else "";
-        if (eq(k, "type")) res.checkbox = eq(v, "checkbox") else if (eq(k, "aria-hidden")) res.aria_hidden = eq(v, "true") else if (eq(k, "align")) res.alignment = if (eq(v, "right")) .right else if (eq(v, "center")) .center else if (eq(v, "left")) .left else .none else if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "role")) res.role = v else if (eq(k, "colspan")) res.colspan = std.fmt.parseInt(usize, v, 10) catch 1 else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
+        if (eq(k, "type")) res.checkbox = eq(v, "checkbox") else if (eq(k, "aria-hidden")) res.aria_hidden = eq(v, "true") else if (eq(k, "align")) res.alignment = if (eq(v, "right")) .right else if (eq(v, "center")) .center else if (eq(v, "left")) .left else .none else if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "role")) res.role = v else if (eq(k, "rowspan")) res.rowspan = std.fmt.parseInt(usize, v, 10) catch 1 else if (eq(k, "colspan")) res.colspan = std.fmt.parseInt(usize, v, 10) catch 1 else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
         s = std.mem.trimStart(u8, s[@min(s.len, end + start)..], ws);
     }
     return res;
@@ -203,4 +203,17 @@ pub fn parse(r: *md.Renderer, input: S) !void {
 test "legacy numeric references" {
     try std.testing.expectEqual(@as(?u21, 0x20ac), entity("#128"));
     try std.testing.expectEqual(@as(?u21, 0xfffd), entity("#1114112"));
+}
+
+// Conservative opt-in fallback: preserve the complete source if a complex table is detected.
+pub fn hasComplexTable(input: S) bool {
+    var table = false;
+    var span = false;
+    var i: usize = 0;
+    while (i < input.len) : (i += 1) {
+        if (input[i] == '<' and input.len - i >= 6 and eq(input[i+1..i+6], "table")) table = true;
+        if (input.len - i >= 7 and (eq(input[i..i+7], "rowspan") or eq(input[i..i+7], "colspan"))) span = true;
+        if (table and span) return true;
+    }
+    return false;
 }

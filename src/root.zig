@@ -11,12 +11,13 @@ pub const Options = struct {
     max_input_bytes: usize = 64 * 1024 * 1024,
     max_literal_bytes: usize = 16 * 1024 * 1024,
     safe_links: bool = false,
+    preserve_complex_html: bool = false,
     max_depth: usize = 512,
     base_url: ?S = null,
     skip: ?*const fn (S) bool = null,
 };
 pub const Alignment = enum { none, left, right, center };
-pub const Attributes = struct { colspan: usize = 1, role: S = "",  alignment: Alignment = .none, checked: bool = false, checkbox: bool = false, hidden: bool = false, aria_hidden: bool = false, href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
+pub const Attributes = struct { rowspan: usize = 1, colspan: usize = 1, role: S = "",  alignment: Alignment = .none, checked: bool = false, checkbox: bool = false, hidden: bool = false, aria_hidden: bool = false, href: ?S = null, src: ?S = null, alt: S = "", class: S = "", start: usize = 1 };
 const Tag = enum {
     input,
     h1,
@@ -66,7 +67,7 @@ const Tag = enum {
         return .other;
     }
 };
-const Level = struct { colspan: usize = 1, tag: Tag, next: usize = 1, href: ?[]u8 = null, columns: std.ArrayList(Alignment) = .empty, first: bool = true };
+const Level = struct { rowspan: usize = 1, cursor: usize = 0, spans: [256]usize = @splat(0), colspan: usize = 1, tag: Tag, next: usize = 1, href: ?[]u8 = null, columns: std.ArrayList(Alignment) = .empty, first: bool = true };
 /// One renderer per document. DOM callers supply already decoded text and balanced events.
 pub const Renderer = struct {
     allocator: Allocator,
@@ -184,7 +185,7 @@ pub const Renderer = struct {
     pub fn open(r: *Renderer, name: S, a: Attributes) !void {
         const tag = Tag.from(name);
         if (r.stack.items.len >= r.options.max_depth) return error.NestingTooDeep;
-        try r.stack.append(r.allocator, .{ .tag = tag, .next = a.start, .colspan = @max(1, @min(a.colspan, 256)) });
+        try r.stack.append(r.allocator, .{ .tag = tag, .next = a.start, .rowspan = @max(1, @min(a.rowspan, 256)), .colspan = @max(1, @min(a.colspan, 256)) });
         if (r.suppressed > 0 or a.hidden or tag == .script or tag == .style or tag == .head or tag == .template or tag == .noscript or
             (r.options.mode == .ai and (a.aria_hidden or tag == .nav or tag == .footer or tag == .aside or std.ascii.eqlIgnoreCase(a.role, "navigation") or std.ascii.eqlIgnoreCase(a.role, "banner") or std.ascii.eqlIgnoreCase(a.role, "contentinfo") or std.ascii.eqlIgnoreCase(a.role, "complementary") or std.ascii.eqlIgnoreCase(a.role, "search"))) or (if (r.options.skip) |skip| skip(name) else false))
         {
@@ -287,10 +288,18 @@ pub const Renderer = struct {
             },
             .table => r.line(2),
             .tr => {
+                if (r.find(.table)) |table| table.cursor = 0;
                 r.line(1);
                 try r.put("|");
             },
             .td, .th => {
+                try r.skipSpans();
+                if (r.find(.table)) |table| {
+                    const width = @max(1, @min(a.colspan, 256));
+                    const end = @min(table.spans.len, table.cursor +| width);
+                    for (table.spans[@min(table.cursor, end)..end]) |*span| span.* = @max(1, @min(a.rowspan, 256));
+                    table.cursor +|= width;
+                }
                 if (r.find(.tr)) |row| {
                     for (0..@max(1, @min(a.colspan, 256))) |_| try row.columns.append(r.allocator, a.alignment);
                 }
@@ -304,6 +313,15 @@ pub const Renderer = struct {
                 r.after_marker = true;
             },
             else => {},
+        }
+    }
+    fn skipSpans(r: *Renderer) !void {
+        if (r.find(.table)) |table| {
+            while (table.cursor < table.spans.len and table.spans[table.cursor] > 0) {
+                table.cursor += 1;
+                if (r.find(.tr)) |row| try row.columns.append(r.allocator, .none);
+                try r.put("  |");
+            }
         }
     }
     fn emitCode(r: *Renderer, t: Tag) !void {
@@ -383,6 +401,8 @@ pub const Renderer = struct {
                 for (1..l.colspan) |_| try r.put("  |");
             },
             .tr => {
+                try r.skipSpans();
+                if (r.find(.table)) |table| for (&table.spans) |*span| { span.* -|= 1; };
                 if (r.find(.table)) |table| if (table.first) {
                     table.first = false;
                     r.line(1);
@@ -414,6 +434,7 @@ pub const Renderer = struct {
 };
 pub fn convertToWriter(allocator: Allocator, input: S, w: *std.Io.Writer, options: Options) !void {
     if (input.len > options.max_input_bytes) return error.InputTooLarge;
+    if (options.preserve_complex_html and html.hasComplexTable(input)) return w.writeAll(input);
     var r: Renderer = .{ .allocator = allocator, .writer = w, .options = options };
     defer r.deinit();
     try html.parse(&r, input);
@@ -591,4 +612,16 @@ test "colspan expands to empty GFM cells" {
 test "AI skips semantic navigation roles" {
     try check("<div role='navigation'>Menu</div><main>Article</main>", "Article", .{ .mode = .ai });
     try check("<div role='navigation'>Menu</div><main>Article</main>", "Menu\n\nArticle", .{});
+}
+
+// Allocation failures must leave no owned memory behind.
+fn allocationCase(a: Allocator) !void {
+    const result = try convert(a, "<table><tr><td rowspan=2><a href='/x'>A</a></td><td>B</td></tr><tr><td><code>C</code></td></tr></table>", .{});
+    defer a.free(result);
+}
+test "allocation failure cleanup" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationCase, .{});
+}
+test "rowspan placeholder" {
+    try check("<table><tr><td rowspan=2>A</td><td>B</td></tr><tr><td>C</td></tr></table>", "| A | B |\n| --- | --- |\n|  | C |", .{});
 }
