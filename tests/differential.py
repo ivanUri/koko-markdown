@@ -10,4 +10,15 @@ def semantic(s):
 for html in ["<p>Hello</p><p>World</p>", "<h1>Title</h1><p>Text</p>", "<p><strong>Bold</strong></p>", "<ul><li>One</li><li>Two</li></ul>"]:
     actual = subprocess.run([exe], input=html.encode(), capture_output=True, check=True).stdout.decode()
     assert semantic(actual) == semantic(markdownify(html, heading_style="ATX")), (html, actual)
+# Compare rendered semantics rather than source spelling for escaped literals.
+for html, expected in [
+    ("<h1>Title #</h1>", "<h1>Title #</h1>"),
+    ("<p>1. Item</p>", "<p>1. Item</p>"),
+    ("<p>&lt;tag&gt;</p>", "<p>&lt;tag&gt;</p>"),
+    ("<p><em>hello</em> world</p>", "<p><em>hello</em> world</p>"),
+    ("<p><code>a`b</code></p>", "<p><code>a`b</code></p>"),
+]:
+    actual = subprocess.run([exe], input=html.encode(), capture_output=True, check=True).stdout.decode()
+    rendered = md.render(actual).strip()
+    assert rendered == expected, (html, actual, rendered, expected)
 print("Differential smoke tests passed")
