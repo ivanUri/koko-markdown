@@ -118,7 +118,7 @@ fn attrs(a: std.mem.Allocator, raw: S) !md.Attributes {
         const recognized = matches(k, &.{ "type", "aria-hidden", "align", "href", "src", "alt", "class", "start", "colspan", "rowspan", "role" });
         const v = if (recognized) try decode(a, s[start..end], true) else "";
         if (eq(k, "type")) res.checkbox = eq(v, "checkbox") else if (eq(k, "aria-hidden")) res.aria_hidden = eq(v, "true") else if (eq(k, "align")) res.alignment = if (eq(v, "right")) .right else if (eq(v, "center")) .center else if (eq(v, "left")) .left else .none else if (eq(k, "href")) res.href = v else if (eq(k, "src")) res.src = v else if (eq(k, "alt")) res.alt = v else if (eq(k, "class")) res.class = v else if (eq(k, "role")) res.role = v else if (eq(k, "rowspan")) res.rowspan = std.fmt.parseInt(usize, v, 10) catch 1 else if (eq(k, "colspan")) res.colspan = std.fmt.parseInt(usize, v, 10) catch 1 else if (eq(k, "start")) res.start = std.fmt.parseInt(usize, v, 10) catch 1;
-        s = std.mem.trimStart(u8, s[@min(s.len, end + start)..], ws);
+        s = std.mem.trimStart(u8, s[@min(s.len, end + @as(usize, @intFromBool(q and end < s.len)))..], ws);
     }
     return res;
 }
@@ -289,4 +289,13 @@ pub fn hasComplexTable(input: S) bool {
         if (table and span) return true;
     }
     return false;
+}
+
+test "quoted attributes continue after closing quote" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = try attrs(arena.allocator(), "href='x' role='navigation' hidden");
+    try std.testing.expectEqualStrings("x", a.href.?);
+    try std.testing.expectEqualStrings("navigation", a.role);
+    try std.testing.expect(a.hidden);
 }
