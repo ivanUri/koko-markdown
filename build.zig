@@ -18,6 +18,11 @@ pub fn build(b: *std.Build) void {
         }),
     });
     b.installArtifact(exe);
+    const abi_module = b.createModule(.{ .root_source_file = b.path("src/c_api.zig"), .target = target, .optimize = optimize });
+    const lib = b.addLibrary(.{ .name = "koko_markdown", .linkage = .static, .root_module = abi_module });
+    b.installArtifact(lib);
+    const abi_tests = b.addTest(.{ .root_module = abi_module });
+    const run_abi_tests = b.addRunArtifact(abi_tests);
     const run_step = b.step("run", "Run the app");
     const run_cmd = b.addRunArtifact(exe);
     run_step.dependOn(&run_cmd.step);
@@ -32,6 +37,7 @@ pub fn build(b: *std.Build) void {
     });
     const run_exe_tests = b.addRunArtifact(exe_tests);
     const test_step = b.step("test", "Run tests");
+    test_step.dependOn(&run_abi_tests.step);
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
 }

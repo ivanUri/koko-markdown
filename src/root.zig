@@ -11,6 +11,7 @@ pub const Options = struct {
     max_input_bytes: usize = 64 * 1024 * 1024,
     max_literal_bytes: usize = 16 * 1024 * 1024,
     safe_links: bool = false,
+    extract_main: bool = false,
     preserve_complex_html: bool = false,
     max_depth: usize = 512,
     base_url: ?S = null,
@@ -449,7 +450,7 @@ pub fn convertToWriter(allocator: Allocator, input: S, w: *std.Io.Writer, option
     if (options.preserve_complex_html and html.hasComplexTable(input)) return w.writeAll(input);
     var r: Renderer = .{ .allocator = allocator, .writer = w, .options = options };
     defer r.deinit();
-    try html.parse(&r, input);
+    try html.parse(&r, if (options.mode == .ai and options.extract_main) @import("extract.zig").select(input) else input);
     try r.finish();
 }
 pub fn convert(allocator: Allocator, input: S, options: Options) ![]u8 {
