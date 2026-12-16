@@ -17,10 +17,12 @@ pub fn select(input: S) S {
             i = end;
             continue;
         }
+        var matched = false;
         for ([_]S{ "article", "main" }) |tag| {
             if (tail.len <= tag.len or !std.ascii.eqlIgnoreCase(tail[0..tag.len], tag)) continue;
             if (tail[tag.len] != '>' and !std.ascii.isWhitespace(tail[tag.len])) continue;
             const start = tagEnd(input, i + 1) orelse continue;
+            matched = true;
             var j = start + 1;
             while (j < input.len) : (j += 1) {
                 if (input[j] != '<') continue;
@@ -33,8 +35,10 @@ pub fn select(input: S) S {
                     j += end + 6;
                     continue;
                 }
-                if (input.len - j < tag.len + 3) continue;
-                if (input[j + 1] != '/' or !std.ascii.eqlIgnoreCase(input[j + 2 ..][0..tag.len], tag)) continue;
+                if (input.len - j < tag.len + 3 or input[j + 1] != '/' or !std.ascii.eqlIgnoreCase(input[j + 2 ..][0..tag.len], tag)) {
+                    if (tagEnd(input, j + 1)) |end| j = end;
+                    continue;
+                }
                 const suffix = j + 2 + tag.len;
                 if (suffix >= input.len or (input[suffix] != '>' and !std.ascii.isWhitespace(input[suffix]))) continue;
                 const close_end = std.mem.findScalarPos(u8, input, suffix, '>') orelse continue;
@@ -50,6 +54,9 @@ pub fn select(input: S) S {
             // Skip scanned candidate to bound repeated scans.
             i = @min(j, input.len - 1);
             break;
+        }
+        if (!matched) {
+            if (tagEnd(input, i + 1)) |end| i = end;
         }
     }
     return best;
@@ -138,4 +145,11 @@ test "extract ignores fake candidates in script and comments" {
 test "density ignores raw text and quoted attributes" {
     try std.testing.expectEqual(@as(usize, 4), density("<p title='> fake text'>word</p><script>ignored text</script><!-- ignored -->"));
     try std.testing.expectEqual(@as(usize, 4), density("<a href='/'>link</a   >wordwordword"));
+}
+
+test "extract ignores markup inside quoted attributes" {
+    const body = "This article contains substantial original prose with enough text to exceed the conservative threshold for selection.";
+    try std.testing.expectEqualStrings(body, select("<div title='<article>" ++ body ++ body ++ "</article>'></div><main>" ++ body ++ "</main>"));
+    const inner = "<span title='</article>'>" ++ body ++ "</span>";
+    try std.testing.expectEqualStrings(inner, select("<article>" ++ inner ++ "</article>"));
 }
