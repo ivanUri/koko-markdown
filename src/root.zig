@@ -341,8 +341,13 @@ pub const Renderer = struct {
                 if (r.find(.table)) |table| {
                     const width = @max(1, @min(a.colspan, 256));
                     const spans = table.spans.?;
-                    const end = @min(spans.len, table.cursor +| width);
-                    for (spans[@min(table.cursor, end)..end]) |*span| span.* = @intCast(@max(1, @min(a.rowspan, 256)));
+                    if (width > spans.len -| table.cursor) return error.TableTooWide;
+                    const end = table.cursor + width;
+                    // Reject overlapping cells rather than silently overwrite active row spans.
+                    for (spans[table.cursor..end]) |span| {
+                        if (span != 0) return error.OverlappingTableCells;
+                    }
+                    for (spans[table.cursor..end]) |*span| span.* = @intCast(@max(1, @min(a.rowspan, 256)));
                     table.cursor +|= width;
                 }
                 if (r.find(.tr)) |row| {
@@ -726,4 +731,8 @@ test "safe link scheme distinguishes relative path colons" {
 test "ATX heading preserves literal trailing hashes" {
     try check("<h1>Title #</h1>", "# Title \\#", .{});
     try check("<h2>Title ###</h2>", "## Title \\#\\#\\#", .{});
+}
+
+test "overlapping table spans are rejected rather than overwritten" {
+    try std.testing.expectError(error.OverlappingTableCells, convert(std.testing.allocator, "<table><tr><td>A</td><td rowspan=2>B</td></tr><tr><td colspan=2>C</td></tr></table>", .{}));
 }
