@@ -293,6 +293,22 @@ pub fn hasComplexTable(input: S) bool {
         const closing = rest.len > 1 and rest[1] == '/';
         const body = rest[if (closing) @as(usize, 2) else 1..end];
         const name = word(body);
+        if (!closing and matches(name, &.{ "script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes" })) {
+            // Raw text may contain markup-looking bytes; do not treat them as tables.
+            var raw = rest[end + 1 ..];
+            while (std.mem.findScalar(u8, raw, '<')) |pos| {
+                raw = raw[pos..];
+                if (raw.len > name.len + 2 and raw[1] == '/' and eq(raw[2 .. 2 + name.len], name) and
+                    (raw[2 + name.len] == '>' or std.ascii.isWhitespace(raw[2 + name.len])))
+                {
+                    const close_end = tagEnd(raw) orelse return false;
+                    rest = raw[close_end + 1 ..];
+                    break;
+                }
+                raw = raw[1..];
+            } else return false;
+            continue;
+        }
         if (eq(name, "table")) {
             if (closing) {
                 depth -|= 1;
@@ -336,4 +352,10 @@ test "quoted attributes continue after closing quote" {
     try std.testing.expectEqualStrings("x", a.href.?);
     try std.testing.expectEqualStrings("navigation", a.role);
     try std.testing.expect(a.hidden);
+}
+
+test "complex table detection ignores raw text markup" {
+    try std.testing.expect(!hasComplexTable("<script>const x = '<table><td rowspan=2>';</script><p>Text</p>"));
+    try std.testing.expect(!hasComplexTable("<textarea><table><td colspan=2></textarea>"));
+    try std.testing.expect(hasComplexTable("<style>/* <table> */</style><table><tr><td colspan=2>x</td></tr></table>"));
 }
